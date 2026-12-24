@@ -129,3 +129,33 @@ fn get_nonexistent_worker_fails() {
     let result = client.try_get_worker(&worker);
     assert_eq!(result.unwrap_err().unwrap(), Error::ProfileNotFound);
 }
+
+#[test]
+fn sybil_uniqueness_prevents_reuse_and_survives_key_rotation() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _admin) = setup_env(&env);
+
+    let verifier = Address::generate(&env);
+    let worker1 = Address::generate(&env);
+    let worker1_new = Address::generate(&env);
+    let worker2 = Address::generate(&env);
+    let nullifier = BytesN::from_array(&env, &[42u8; 32]);
+
+    client.set_uniqueness_verifier(&verifier);
+    client.register_worker(&worker1, &meta(&env));
+    client.register_worker(&worker2, &meta2(&env));
+
+    assert!(!client.is_sybil_verified(&worker1));
+    client.verify_uniqueness(&worker1, &nullifier);
+    assert!(client.is_sybil_verified(&worker1));
+
+    // Reusing the same nullifier on a second wallet must fail.
+    let dup = client.try_verify_uniqueness(&worker2, &nullifier);
+    assert_eq!(dup.unwrap_err().unwrap(), Error::ProfileAlreadyExists);
+
+    // Key rotation migrates Sybil verification to the new key.
+    client.rotate_key(&worker1, &worker1_new);
+    assert!(!client.is_sybil_verified(&worker1));
+    assert!(client.is_sybil_verified(&worker1_new));
+}

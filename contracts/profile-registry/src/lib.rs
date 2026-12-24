@@ -37,7 +37,7 @@ rotate_key(old_key, new_key)           → record moved, old key removed
 mod events;
 
 use reputation_passport_shared::Error;
-use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env};
+use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env, Symbol};
 
 #[cfg(test)]
 mod tests;
@@ -66,6 +66,12 @@ pub enum DataKey {
     Admin,
     /// Per-worker profile record, keyed by the worker's Stellar address.
     Worker(Address),
+    /// Authorized SEP-10 / Anchor-KYC / Passkey uniqueness verifier.
+    UniquenessVerifier,
+    /// Nullifier commitment bound to a verified worker address (no PII).
+    UniquenessProof(Address),
+    /// Tracks spent nullifier hashes to prevent Sybil multi-wallet farming.
+    UsedNullifier(BytesN<32>),
 }
 
 // ── Contract ──────────────────────────────────────────────────────────────────
@@ -168,8 +174,74 @@ impl ProfileRegistryContract {
         env.storage().persistent().set(&new_storage_key, &record);
         env.storage().persistent().remove(&old_storage_key);
 
+        // Migrate uniqueness proof if present so the worker retains Sybil verification.
+        let old_proof_key = DataKey::UniquenessProof(old_key.clone());
+        if let Some(proof) = env
+            .storage()
+            .persistent()
+            .get::<_, BytesN<32>>(&old_proof_key)
+        {
+            env.storage()
+                .persistent()
+                .set(&DataKey::UniquenessProof(new_key.clone()), &proof);
+            env.storage().persistent().remove(&old_proof_key);
+        }
+
         events::emit_key_rotated(&env, &old_key, &new_key);
         Ok(())
+    }
+
+    // ── Sybil resistance (SEP-10 / Anchor-KYC / Passkey uniqueness) ───────
+
+    /// Set the trusted uniqueness verifier (admin only).
+    pub fn set_uniqueness_verifier(env: Env, verifier: Address) -> Result<(), Error> {
+        let admin = Self::get_admin(env.clone());
+        admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::UniquenessVerifier, &verifier);
+        Ok(())
+    }
+
+    /// Bind a unique nullifier hash (e.g., salted SEP-10/KYC or passkey commitment)
+    /// to `worker`. Fails if `nullifier_hash` was already used by another wallet.
+    pub fn verify_uniqueness(
+        env: Env,
+        worker: Address,
+        nullifier_hash: BytesN<32>,
+    ) -> Result<(), Error> {
+        let verifier: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::UniquenessVerifier)
+            .ok_or(Error::Unauthorized)?;
+        verifier.require_auth();
+
+        if !env.storage().persistent().has(&DataKey::Worker(worker.clone())) {
+            return Err(Error::ProfileNotFound);
+        }
+
+        let used_key = DataKey::UsedNullifier(nullifier_hash.clone());
+        if env.storage().persistent().has(&used_key) {
+            return Err(Error::ProfileAlreadyExists);
+        }
+
+        env.storage().persistent().set(&used_key, &true);
+        env.storage()
+            .persistent()
+            .set(&DataKey::UniquenessProof(worker.clone()), &nullifier_hash);
+        env.events().publish(
+            (Symbol::new(&env, "uniqueness_verified"), worker),
+            nullifier_hash,
+        );
+        Ok(())
+    }
+
+    /// Returns true if `worker` has a verified non-Sybil uniqueness commitment.
+    pub fn is_sybil_verified(env: Env, worker: Address) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::UniquenessProof(worker))
     }
 
     // ── Read operations ───────────────────────────────────────────────────
