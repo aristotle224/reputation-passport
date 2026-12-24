@@ -41,6 +41,30 @@ export class IssuerApiController {
   }
 
   /**
+   * POST /api/v1/issuer/dispute
+   *
+   * Build an unsigned XDR transaction to dispute or resolve an attestation.
+   */
+  @Post('dispute')
+  async dispute(
+    @Body()
+    dto: {
+      action: 'dispute' | 'resolve';
+      subjectAddress: string;
+      issuerAddress: string;
+      nonce: number;
+      reasonHash?: string;
+      upholdAttestation?: boolean;
+    },
+  ): Promise<AttestResponseDto> {
+    try {
+      return await this.issuerApiService.buildDisputeTx(dto);
+    } catch (err) {
+      throw new HttpException((err as Error).message, HttpStatus.BAD_REQUEST);
+    }
+  }
+
+  /**
    * GET /api/v1/issuer/status/:address
    *
    * Returns issuer registration status and stake from Postgres or Soroban RPC.

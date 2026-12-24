@@ -1,18 +1,82 @@
 <div class="dispute-placeholder">
   <div class="icon" aria-hidden="true">⚖️</div>
-  <h3>Dispute Review</h3>
+  <h3>Dispute Review &amp; Resolution</h3>
   <p>
-    Dispute resolution is an <strong>open design decision</strong> in this protocol.
-    Three approaches are under consideration:
+    Build an unsigned Soroban transaction to file a worker dispute
+    (<code>dispute_attestation</code>) or resolve an open dispute
+    (<code>resolve_dispute</code>).
   </p>
-  <ul>
-    <li><strong>Issuer self-correction</strong> — the issuing platform revokes and re-issues.</li>
-    <li><strong>Arbitration multisig</strong> — a quorum of trusted parties can override.</li>
-    <li><strong>DAO-style vote</strong> — token-weighted governance resolves contested attestations.</li>
-  </ul>
-  <p class="note">
-    No approach has been selected yet. This placeholder exists so the console shell
-    is complete. Implementation will follow once the design decision is resolved.
-    See <code>README.md → Open design decisions</code>.
-  </p>
+
+  <form (ngSubmit)="submit()" class="dispute-form">
+    <label>
+      Action
+      <select [(ngModel)]="action" name="action">
+        <option value="dispute">File Dispute (Worker)</option>
+        <option value="resolve">Resolve Dispute (Admin)</option>
+      </select>
+    </label>
+
+    <label>
+      Worker Address
+      <input
+        type="text"
+        [(ngModel)]="subjectAddress"
+        name="subjectAddress"
+        placeholder="G..."
+        required
+      />
+    </label>
+
+    <label>
+      Issuer Address
+      <input
+        type="text"
+        [(ngModel)]="issuerAddress"
+        name="issuerAddress"
+        placeholder="G..."
+        required
+      />
+    </label>
+
+    <label>
+      Attestation Nonce
+      <input type="number" min="0" [(ngModel)]="nonce" name="nonce" required />
+    </label>
+
+    @if (action === 'dispute') {
+      <label>
+        Reason Evidence Hash (32-byte hex)
+        <input
+          type="text"
+          [(ngModel)]="reasonHash"
+          name="reasonHash"
+          placeholder="0x..."
+        />
+      </label>
+    } @else {
+      <label class="checkbox-label">
+        <input
+          type="checkbox"
+          [(ngModel)]="upholdAttestation"
+          name="upholdAttestation"
+        />
+        Uphold attestation (uncheck to revoke)
+      </label>
+    }
+
+    <button type="submit" [disabled]="loading()">
+      {{ loading() ? 'Building XDR…' : 'Build Dispute Transaction' }}
+    </button>
+  </form>
+
+  @if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+  }
+
+  @if (unsignedXdr()) {
+    <div class="result">
+      <strong>Unsigned XDR (ready to sign):</strong>
+      <textarea readonly rows="4">{{ unsignedXdr() }}</textarea>
+    </div>
+  }
 </div>

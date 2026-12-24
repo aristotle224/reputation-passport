@@ -121,6 +121,59 @@ export class IssuerApiService {
   }
 
   /**
+   * Build an unsigned XDR transaction for `dispute_attestation` or
+   * `resolve_dispute` on `attestation-registry`.
+   */
+  async buildDisputeTx(dto: {
+    action: 'dispute' | 'resolve';
+    subjectAddress: string;
+    issuerAddress: string;
+    nonce: number;
+    reasonHash?: string;
+    upholdAttestation?: boolean;
+  }): Promise<AttestResponseDto> {
+    const contractId = process.env.ATTESTATION_REGISTRY_ID ?? '';
+    if (!contractId) throw new Error('ATTESTATION_REGISTRY_ID is not configured');
+
+    const sourceAddr =
+      dto.action === 'dispute' ? dto.subjectAddress : dto.issuerAddress;
+    const sourceAccount = await this.server.getAccount(sourceAddr);
+    const contract = new Contract(contractId);
+
+    const args: xdr.ScVal[] =
+      dto.action === 'dispute'
+        ? [
+            nativeToScVal(dto.subjectAddress, { type: 'address' }),
+            nativeToScVal(dto.issuerAddress, { type: 'address' }),
+            nativeToScVal(BigInt(dto.nonce), { type: 'u64' }),
+            nativeToScVal(hexToBytes32(dto.reasonHash ?? ''), { type: 'bytes' }),
+          ]
+        : [
+            nativeToScVal(dto.subjectAddress, { type: 'address' }),
+            nativeToScVal(dto.issuerAddress, { type: 'address' }),
+            nativeToScVal(BigInt(dto.nonce), { type: 'u64' }),
+            nativeToScVal(Boolean(dto.upholdAttestation), { type: 'bool' }),
+          ];
+
+    const method =
+      dto.action === 'dispute' ? 'dispute_attestation' : 'resolve_dispute';
+    const tx = new TransactionBuilder(sourceAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: NETWORK_PASSPHRASE,
+    })
+      .addOperation(contract.call(method, ...args))
+      .setTimeout(30)
+      .build();
+
+    const simResult = await this.server.simulateTransaction(tx);
+    if (SorobanRpc.Api.isSimulationError(simResult)) {
+      throw new Error(`Simulation failed: ${simResult.error}`);
+    }
+    const prepared = SorobanRpc.assembleTransaction(tx, simResult).build();
+    return { unsignedXdr: prepared.toXDR() };
+  }
+
+  /**
    * Look up issuer status from Postgres `issuers` table, with Soroban RPC
    * fallback to `issuer-registry` if `ISSUER_REGISTRY_ID` is configured.
    */

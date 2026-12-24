@@ -35,6 +35,26 @@ export class IssuerApiService {
     return r.json() as Promise<AttestResponse>;
   }
 
+  async dispute(req: {
+    action: 'dispute' | 'resolve';
+    subjectAddress: string;
+    issuerAddress: string;
+    nonce: number;
+    reasonHash?: string;
+    upholdAttestation?: boolean;
+  }): Promise<AttestResponse> {
+    const r = await fetch(`${this.base}/api/v1/issuer/dispute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    });
+    if (!r.ok) {
+      const text = await r.text();
+      throw new Error(`Dispute request failed (${r.status}): ${text}`);
+    }
+    return r.json() as Promise<AttestResponse>;
+  }
+
   /**
    * Check the registry status of an issuer address via the verification API.
    * Returns the raw profile object; the status field is embedded as a proxy
