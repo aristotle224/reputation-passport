@@ -10,7 +10,7 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 soroban-sdk = { workspace = true }
 reputation-passport-shared = { path = "../shared" }
-issuer-registry = { path = "../issuer-registry" }
 
 [dev-dependencies]
-soroban-sdk = { workspace = true }
+soroban-sdk = { workspace = true, features = ["testutils"] }
+issuer-registry = { path = "../issuer-registry" }

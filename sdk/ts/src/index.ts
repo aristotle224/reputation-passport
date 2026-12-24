@@ -16,7 +16,7 @@
 export { ReputationClient } from './client';
 export { SponsorshipClient } from './sponsorship';
 export { parseAttestationWrittenEvent, parseIssuerRegisteredEvent } from './events';
-export { NETWORK_CONFIGS, DEFAULT_CONTRACT_IDS } from './config';
+export { NETWORK_CONFIGS, DEFAULT_CONTRACT_IDS, TESTNET_CONTRACT_IDS } from './config';
 
 export type {
   ReputationClientConfig,

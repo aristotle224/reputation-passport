@@ -37,9 +37,8 @@ This preserves full audit history per the append-only principle in README.md.
 
 mod events;
 
-use issuer_registry::IssuerRegistryContractClient;
 use reputation_passport_shared::{Error, IssuerStatus, JobType};
-use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env, Symbol};
+use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env, IntoVal, Symbol, Val, Vec};
 
 #[cfg(test)]
 mod tests;
@@ -323,8 +322,12 @@ impl AttestationRegistryContract {
             .get(&DataKey::IssuerRegistry)
             .expect("contract not initialized");
 
-        let client = IssuerRegistryContractClient::new(env, &registry_id);
-        let status = client.get_issuer_status(issuer);
+        let args: Vec<Val> = (issuer.clone(),).into_val(env);
+        let status = env.invoke_contract::<IssuerStatus>(
+            &registry_id,
+            &Symbol::new(env, "get_issuer_status"),
+            args,
+        );
 
         match status {
             IssuerStatus::Active => Ok(()),

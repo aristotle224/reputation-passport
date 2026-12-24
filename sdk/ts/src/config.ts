@@ -26,9 +26,15 @@ export const NETWORK_CONFIGS: Record<'testnet' | 'mainnet', NetworkConfig> = {
   },
 };
 
+export const TESTNET_CONTRACT_IDS = {
+  issuerRegistry: 'CCS2IEQIVQAZA675IUZZNZTJN7KJO7PDGGRLXX5VXPJTECOPFZC4IHQV',
+  attestationRegistry: 'CATVTXKZH4LLKG54E3ADFZCDJPXBI6SS52SNYHX5NVZH3BUKQZSYDQQW',
+  profileRegistry: 'CBMAC4PCVYBFFHEGJQQDHSDCD3FXUVEHXLVT3AJJNA4ATA2IBA6TKREE',
+} as const;
+
 /**
  * Default contract IDs loaded from environment variables.
- * Override via ReputationClientConfig.contractIds if needed.
+ * Override via ReputationClientConfig.contractIds if needed (or pass TESTNET_CONTRACT_IDS).
  */
 export const DEFAULT_CONTRACT_IDS: Record<
   'testnet' | 'mainnet',

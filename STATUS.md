@@ -36,7 +36,9 @@ It is the evidence for the sprint's ~85% completion estimate. Be honest, not opt
 | `docs/scoring-spec.md` | ✅ Done | v1 formula, decay constant, response shape, open decisions |
 | `docs/taxonomy.md` | ✅ Done | Job type vocabulary, rating dimension mapping, semantic normalization open decision |
 | `CONTRIBUTING.md` | ✅ Done | Setup, contribution areas, open design decisions, PR checklist |
-| Dispute resolution | 🔓 Open design decision | UI placeholder in issuer-console; no logic — intentionally unresolved per README |
+| `profile-registry` contract | ✅ Done | Worker identity, key rotation, metadata hash, SEP-10/KYC Sybil uniqueness proofs |
+| Dispute resolution | ✅ Done | `dispute_attestation` / `resolve_dispute` on-chain + `POST /api/v1/issuer/dispute` + Angular UI |
+| Stellar Testnet deployment | ✅ Done | Deployed & initialized: `ISSUER=CCS2IE...IHQV`, `ATTEST=CATVTX...DQQW`, `PROFILE=CBMAC4...KREE` |
 
 ---
 
@@ -47,10 +49,10 @@ It is the evidence for the sprint's ~85% completion estimate. Be honest, not opt
 | Wallet connect (Freighter/Albedo) | Wired to `window.freighterApi` / `window.albedo` in `wallet.ts`; requires extension/script in browser. |
 | Issuer status endpoint (`GET /api/v1/issuer/status/:address`) | Implemented in `issuer-api` with Postgres `issuers` lookup and Soroban RPC fallback. |
 | Embeddable widget npm publish | `esbuild` build step produces `dist/widget.js`; install deps with `npm install` in `frontend/embeddable-widget/` before building. |
-| Worker-level Sybil resistance | Unresolved open design decision — see README and CONTRIBUTING. |
+| Worker-level Sybil resistance | Implemented via `set_uniqueness_verifier` / `verify_uniqueness` / `is_sybil_verified` in `profile-registry`. |
 | Cross-platform rating semantics | `docs/taxonomy.md` defines the vocabulary; semantic normalization is an open decision. |
 | Issuer trust weighting | All issuers carry equal scoring weight in v1. Future scoring versions may weight by issuer seniority/stake. |
-| Dispute resolution | Three options documented in README. DisputePlaceholderComponent exists in issuer-console. No resolution logic. |
+| Dispute resolution | Implemented on-chain (`dispute_attestation`, `resolve_dispute`), in backend (`POST /api/v1/issuer/dispute`), and in `issuer-console`. |
 | Mainnet deployment | Not attempted. Contracts require a third-party security audit before mainnet. |
 
 ---
