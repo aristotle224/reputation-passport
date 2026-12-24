@@ -4,7 +4,7 @@ import {
   BASE_FEE,
   Contract,
   Keypair,
-  SorobanRpc,
+  rpc as SorobanRpc,
   TransactionBuilder,
   nativeToScVal,
   scValToNative,

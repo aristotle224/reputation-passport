@@ -7,7 +7,7 @@
  * contracts/issuer-registry/src/events.rs.
  */
 
-import { SorobanRpc, xdr, StrKey } from '@stellar/stellar-sdk';
+import { rpc as SorobanRpc, xdr, StrKey } from '@stellar/stellar-sdk';
 
 // ── Event shape types ──────────────────────────────────────────────────────
 

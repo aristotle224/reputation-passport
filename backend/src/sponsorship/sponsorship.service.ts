@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import {
   FeeBumpTransaction,
   Keypair,
-  SorobanRpc,
+  rpc as SorobanRpc,
   Transaction,
   TransactionBuilder,
 } from '@stellar/stellar-sdk';

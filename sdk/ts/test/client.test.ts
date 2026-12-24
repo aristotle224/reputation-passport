@@ -6,8 +6,8 @@ jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk') as Record<string, unknown>;
   return {
     ...actual,
-    SorobanRpc: {
-      ...((actual['SorobanRpc'] as Record<string, unknown>) ?? {}),
+    rpc: {
+      ...((actual['rpc'] as Record<string, unknown>) ?? {}),
       Server: jest.fn().mockImplementation(() => ({
         getAccount: jest.fn().mockResolvedValue({
           accountId: () => 'GDUMMYACCOUNT',

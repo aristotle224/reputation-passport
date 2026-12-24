@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { Pool } from 'pg';
-import { SorobanRpc, xdr, StrKey } from '@stellar/stellar-sdk';
+import { rpc as SorobanRpc, xdr, StrKey } from '@stellar/stellar-sdk';
 import { DATABASE_POOL } from '../database/database.module';
 
 /**

@@ -18,7 +18,7 @@
  *     never *requires* trusting our backend — per README's trust model.
  */
 
-import { Keypair, nativeToScVal, SorobanRpc, xdr, scValToNative } from '@stellar/stellar-sdk';
+import { Keypair, nativeToScVal, rpc as SorobanRpc, xdr, scValToNative } from '@stellar/stellar-sdk';
 import { DEFAULT_CONTRACT_IDS, NETWORK_CONFIGS } from './config';
 import { buildAndSubmit, invokeReadOnly, hexToBytes32 } from './contracts';
 import type {
