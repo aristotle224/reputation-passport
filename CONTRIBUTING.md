@@ -29,18 +29,18 @@ Short version:
 cd contracts && cargo test
 
 # SDK
-cd sdk/ts && pnpm install && pnpm test
-cd sdk/widget && pnpm install && pnpm test
+cd sdk/ts && npm ci && npm test
+cd sdk/widget && npm ci && npm test
 
 # Backend
-cd backend && pnpm install
+cd backend && npm ci
 docker compose up -d
-pnpm run migrate
-pnpm test
+npm run migrate
+npm test
 
 # Frontend
-cd frontend/worker-dashboard && pnpm install && ng build
-cd frontend/issuer-console    && pnpm install && ng build
+cd frontend/worker-dashboard && npm ci && npm run build
+cd frontend/issuer-console    && npm ci && npm run build
 ```
 
 ---
