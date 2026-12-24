@@ -39,7 +39,7 @@ mod events;
 
 use issuer_registry::IssuerRegistryContractClient;
 use reputation_passport_shared::{Error, IssuerStatus, JobType};
-use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env};
+use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env, Symbol};
 
 #[cfg(test)]
 mod tests;
@@ -78,6 +78,8 @@ pub struct Attestation {
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
+    /// Optional admin address for dispute resolution.
+    Admin,
     /// Address of the deployed issuer-registry contract.
     IssuerRegistry,
     /// Individual attestation, keyed by (subject, issuer, nonce).
@@ -85,6 +87,8 @@ pub enum DataKey {
     /// Per-subject write counter; the next attestation for `subject` gets
     /// this value as its nonce, then it is incremented.
     SubjectNonce(Address),
+    /// Active dispute reason hash for (subject, issuer, nonce).
+    Disputed(Address, Address, u64),
 }
 
 // ── Contract ─────────────────────────────────────────────────────────────────
@@ -105,6 +109,12 @@ impl AttestationRegistryContract {
         env.storage()
             .instance()
             .set(&DataKey::IssuerRegistry, &issuer_registry);
+    }
+
+    /// Initialise with an admin address for on-chain dispute resolution.
+    pub fn initialize_with_admin(env: Env, admin: Address, issuer_registry: Address) {
+        Self::initialize(env.clone(), issuer_registry);
+        env.storage().instance().set(&DataKey::Admin, &admin);
     }
 
     // ── Write operations ──────────────────────────────────────────────────
@@ -190,6 +200,82 @@ impl AttestationRegistryContract {
 
         events::emit_revoked(&env, &issuer, &subject, nonce);
         Ok(())
+    }
+
+    /// Worker-initiated dispute against an attestation.
+    pub fn dispute_attestation(
+        env: Env,
+        subject: Address,
+        issuer: Address,
+        nonce: u64,
+        reason_hash: BytesN<32>,
+    ) -> Result<(), Error> {
+        subject.require_auth();
+
+        let key = DataKey::Attestation(subject.clone(), issuer.clone(), nonce);
+        let attestation: Attestation = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::AttestationNotFound)?;
+
+        if attestation.revoked {
+            return Err(Error::AlreadyRevoked);
+        }
+
+        env.storage().persistent().set(
+            &DataKey::Disputed(subject.clone(), issuer.clone(), nonce),
+            &reason_hash,
+        );
+        env.events().publish(
+            (Symbol::new(&env, "attestation_disputed"), subject),
+            (issuer, nonce),
+        );
+        Ok(())
+    }
+
+    /// Admin resolves an active dispute. If `uphold_attestation` is false, the
+    /// attestation is marked revoked.
+    pub fn resolve_dispute(
+        env: Env,
+        subject: Address,
+        issuer: Address,
+        nonce: u64,
+        uphold_attestation: bool,
+    ) -> Result<(), Error> {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(Error::Unauthorized)?;
+        admin.require_auth();
+
+        let dispute_key = DataKey::Disputed(subject.clone(), issuer.clone(), nonce);
+        if !env.storage().persistent().has(&dispute_key) {
+            return Err(Error::AttestationNotFound);
+        }
+        env.storage().persistent().remove(&dispute_key);
+
+        if !uphold_attestation {
+            let key = DataKey::Attestation(subject.clone(), issuer.clone(), nonce);
+            let mut attestation: Attestation = env
+                .storage()
+                .persistent()
+                .get(&key)
+                .ok_or(Error::AttestationNotFound)?;
+            attestation.revoked = true;
+            env.storage().persistent().set(&key, &attestation);
+            events::emit_revoked(&env, &issuer, &subject, nonce);
+        }
+
+        Ok(())
+    }
+
+    /// Returns whether an attestation currently has an open dispute.
+    pub fn is_disputed(env: Env, subject: Address, issuer: Address, nonce: u64) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::Disputed(subject, issuer, nonce))
     }
 
     // ── Read operations ───────────────────────────────────────────────────

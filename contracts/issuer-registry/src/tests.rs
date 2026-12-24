@@ -371,4 +371,42 @@ mod tests {
             "expected delist_issuer to require auth from the admin address"
         );
     }
+
+    #[test]
+    fn test_real_token_stake_lock_slash_and_withdraw() {
+        use crate::{IssuerRegistryContract, IssuerRegistryContractClient};
+        use soroban_sdk::token::{Client as TokenClient, StellarAssetClient};
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = soroban_sdk::Address::generate(&env);
+        let issuer = soroban_sdk::Address::generate(&env);
+        let treasury = soroban_sdk::Address::generate(&env);
+
+        let token_id = env.register_stellar_asset_contract_v2(admin.clone()).address();
+        let sac = StellarAssetClient::new(&env, &token_id);
+        let token = TokenClient::new(&env, &token_id);
+        sac.mint(&issuer, &2_000);
+
+        let contract_id = env.register(IssuerRegistryContract, ());
+        let client = IssuerRegistryContractClient::new(&env, &contract_id);
+        client.initialize_with_token(&admin, &1_000, &token_id);
+
+        client.register_issuer(&issuer, &1_500);
+        assert_eq!(token.balance(&issuer), 500);
+        assert_eq!(token.balance(&contract_id), 1_500);
+
+        // Withdraw excess above min_stake (500).
+        client.withdraw_stake(&issuer, &500);
+        assert_eq!(token.balance(&issuer), 1_000);
+        assert_eq!(token.balance(&contract_id), 1_000);
+
+        // Slash 300 to treasury, delist, then withdraw remaining 700.
+        client.slash_stake(&issuer, &treasury, &300);
+        assert_eq!(token.balance(&treasury), 300);
+        client.delist_issuer(&issuer);
+        client.withdraw_stake(&issuer, &700);
+        assert_eq!(token.balance(&issuer), 1_700);
+        assert_eq!(token.balance(&contract_id), 0);
+    }
 }

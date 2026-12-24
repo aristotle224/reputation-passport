@@ -44,7 +44,7 @@ mod events;
 mod storage;
 
 use reputation_passport_shared::{Error, IssuerStatus};
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Env};
+use soroban_sdk::{contract, contractimpl, contracttype, token::TokenClient, Address, Env};
 
 pub use storage::IssuerRecord;
 
@@ -61,6 +61,8 @@ pub enum DataKey {
     Issuer(Address),
     /// Minimum stake (in stroops) required to register as an issuer.
     MinStake,
+    /// Optional SEP-41 token used to lock issuer stake on-chain.
+    StakeToken,
 }
 
 // ── Contract ────────────────────────────────────────────────────────────────
@@ -83,6 +85,24 @@ impl IssuerRegistryContract {
         admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::MinStake, &min_stake);
+    }
+
+    /// Initialise the contract with an admin, minimum stake, and an on-chain
+    /// SEP-41 stake token so stake is transferred and locked in the contract.
+    pub fn initialize_with_token(env: Env, admin: Address, min_stake: i128, stake_token: Address) {
+        Self::initialize(env.clone(), admin, min_stake);
+        env.storage()
+            .instance()
+            .set(&DataKey::StakeToken, &stake_token);
+    }
+
+    /// Set or update the SEP-41 stake token (admin only).
+    pub fn set_stake_token(env: Env, stake_token: Address) -> Result<(), Error> {
+        Self::require_admin(&env)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::StakeToken, &stake_token);
+        Ok(())
     }
 
     // ── Issuer write operations ──────────────────────────────────────────
@@ -115,6 +135,20 @@ impl IssuerRegistryContract {
             return Err(Error::IssuerAlreadyRegistered);
         }
 
+        if let Some(stake_token) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::StakeToken)
+        {
+            if stake > 0 {
+                TokenClient::new(&env, &stake_token).transfer(
+                    &issuer,
+                    &env.current_contract_address(),
+                    &stake,
+                );
+            }
+        }
+
         let record = IssuerRecord {
             status: IssuerStatus::Active,
             stake,
@@ -143,8 +177,111 @@ impl IssuerRegistryContract {
             return Err(Error::IssuerDelisted);
         }
 
+        if let Some(stake_token) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::StakeToken)
+        {
+            if additional_stake > 0 {
+                TokenClient::new(&env, &stake_token).transfer(
+                    &issuer,
+                    &env.current_contract_address(),
+                    &additional_stake,
+                );
+            }
+        }
+
         record.stake = record.stake.saturating_add(additional_stake);
         env.storage().persistent().set(&key, &record);
+
+        events::emit_stake_updated(&env, &issuer, record.stake);
+        Ok(())
+    }
+
+    /// Withdraw staked tokens (excess above `min_stake` when active, or full
+    /// stake after delisting).
+    pub fn withdraw_stake(env: Env, issuer: Address, amount: i128) -> Result<(), Error> {
+        issuer.require_auth();
+        if amount <= 0 {
+            return Err(Error::InsufficientStake);
+        }
+
+        let key = DataKey::Issuer(issuer.clone());
+        let mut record: IssuerRecord = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::IssuerNotFound)?;
+
+        let min_stake: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MinStake)
+            .unwrap_or(0);
+        let floor = if record.status == IssuerStatus::Delisted {
+            0
+        } else {
+            min_stake
+        };
+        if record.stake - amount < floor {
+            return Err(Error::InsufficientStake);
+        }
+
+        record.stake -= amount;
+        env.storage().persistent().set(&key, &record);
+
+        if let Some(stake_token) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::StakeToken)
+        {
+            TokenClient::new(&env, &stake_token).transfer(
+                &env.current_contract_address(),
+                &issuer,
+                &amount,
+            );
+        }
+
+        events::emit_stake_updated(&env, &issuer, record.stake);
+        Ok(())
+    }
+
+    /// Slash an issuer's locked stake (admin only), sending `amount` to `recipient`.
+    pub fn slash_stake(
+        env: Env,
+        issuer: Address,
+        recipient: Address,
+        amount: i128,
+    ) -> Result<(), Error> {
+        Self::require_admin(&env)?;
+        if amount <= 0 {
+            return Err(Error::InsufficientStake);
+        }
+
+        let key = DataKey::Issuer(issuer.clone());
+        let mut record: IssuerRecord = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::IssuerNotFound)?;
+        if record.stake < amount {
+            return Err(Error::InsufficientStake);
+        }
+
+        record.stake -= amount;
+        env.storage().persistent().set(&key, &record);
+
+        if let Some(stake_token) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::StakeToken)
+        {
+            TokenClient::new(&env, &stake_token).transfer(
+                &env.current_contract_address(),
+                &recipient,
+                &amount,
+            );
+        }
 
         events::emit_stake_updated(&env, &issuer, record.stake);
         Ok(())

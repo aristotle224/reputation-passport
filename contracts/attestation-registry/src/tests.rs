@@ -273,3 +273,40 @@ fn attestation_count_zero_for_unknown_subject() {
     let worker = Address::generate(&env);
     assert_eq!(ar.get_attestation_count(&worker), 0);
 }
+
+#[test]
+fn dispute_and_resolve_revokes_when_not_upheld() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let worker = Address::generate(&env);
+
+    let ir_id = env.register(IssuerRegistryContract, ());
+    let ir = IssuerRegistryContractClient::new(&env, &ir_id);
+    ir.initialize(&admin, &1_000);
+    ir.register_issuer(&issuer, &1_000);
+
+    let ar_id = env.register(AttestationRegistryContract, ());
+    let ar = AttestationRegistryContractClient::new(&env, &ar_id);
+    ar.initialize_with_admin(&admin, &ir_id);
+
+    let evidence = soroban_sdk::BytesN::from_array(&env, &[1u8; 32]);
+    let nonce = ar.write_attestation(
+        &issuer,
+        &worker,
+        &JobType::Delivery,
+        &200,
+        &100,
+        &evidence,
+    );
+
+    ar.dispute_attestation(&worker, &issuer, &nonce, &evidence);
+    assert!(ar.is_disputed(&worker, &issuer, &nonce));
+
+    // Resolve against the attestation -> revokes it and clears the dispute flag.
+    ar.resolve_dispute(&worker, &issuer, &nonce, &false);
+    assert!(!ar.is_disputed(&worker, &issuer, &nonce));
+    assert!(ar.get_attestation(&worker, &issuer, &nonce).revoked);
+}
