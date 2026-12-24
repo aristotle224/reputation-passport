@@ -43,11 +43,10 @@ export class IssuerApiController {
   /**
    * GET /api/v1/issuer/status/:address
    *
-   * Placeholder — full issuer status lookup would cross-reference the
-   * issuer-registry contract via the indexer's issuers table.
+   * Returns issuer registration status and stake from Postgres or Soroban RPC.
    */
   @Get('status/:address')
   async getIssuerStatus(@Param('address') address: string) {
-    return { address, message: 'Check indexer /api/v1/indexer/status for indexed issuer data' };
+    return this.issuerApiService.getIssuerStatus(address);
   }
 }

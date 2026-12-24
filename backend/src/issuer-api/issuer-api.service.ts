@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Pool } from 'pg';
 import {
   BASE_FEE,
   Contract,
@@ -6,8 +7,10 @@ import {
   SorobanRpc,
   TransactionBuilder,
   nativeToScVal,
+  scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
+import { DATABASE_POOL } from '../database/database.module';
 import { AttestDto, AttestResponseDto } from './dto/attest.dto';
 
 const NETWORK_PASSPHRASE =
@@ -32,6 +35,10 @@ function validateApiKey(issuerAddress: string, apiKey: string | undefined): bool
 export class IssuerApiService {
   private readonly logger = new Logger(IssuerApiService.name);
   private readonly server = new SorobanRpc.Server(SOROBAN_RPC_URL, { allowHttp: true });
+
+  constructor(
+    @Optional() @Inject(DATABASE_POOL) private readonly db?: Pool,
+  ) {}
 
   /**
    * Build an attestation transaction.
@@ -111,6 +118,77 @@ export class IssuerApiService {
       throw new Error(`Submit error: ${JSON.stringify(result.errorResult)}`);
     }
     return { txHash: result.hash };
+  }
+
+  /**
+   * Look up issuer status from Postgres `issuers` table, with Soroban RPC
+   * fallback to `issuer-registry` if `ISSUER_REGISTRY_ID` is configured.
+   */
+  async getIssuerStatus(address: string): Promise<{
+    address: string;
+    status: string;
+    stake: string;
+    registeredAt: number | null;
+  }> {
+    if (this.db) {
+      try {
+        const res = await this.db.query(
+          'SELECT address, status, stake, registered_at FROM issuers WHERE address = $1 LIMIT 1',
+          [address],
+        );
+        if (res.rows.length > 0) {
+          const row = res.rows[0];
+          return {
+            address: row.address,
+            status: String(row.status).toLowerCase(),
+            stake: String(row.stake ?? '0'),
+            registeredAt: row.registered_at ? Number(row.registered_at) : null,
+          };
+        }
+      } catch (err) {
+        this.logger.warn(`DB issuer lookup failed: ${(err as Error).message}`);
+      }
+    }
+
+    const registryId = process.env.ISSUER_REGISTRY_ID ?? '';
+    if (registryId) {
+      try {
+        const account = await this.server.getAccount(address);
+        const contract = new Contract(registryId);
+        const tx = new TransactionBuilder(account, {
+          fee: BASE_FEE,
+          networkPassphrase: NETWORK_PASSPHRASE,
+        })
+          .addOperation(
+            contract.call('get_issuer', nativeToScVal(address, { type: 'address' })),
+          )
+          .setTimeout(30)
+          .build();
+        const sim = await this.server.simulateTransaction(tx);
+        if (SorobanRpc.Api.isSimulationSuccess(sim) && sim.result?.retval) {
+          const record = scValToNative(sim.result.retval) as {
+            status?: unknown;
+            stake?: bigint;
+            registered_at?: bigint;
+          };
+          return {
+            address,
+            status: String(record.status ?? 'active').toLowerCase(),
+            stake: String(record.stake ?? '0'),
+            registeredAt: record.registered_at ? Number(record.registered_at) : null,
+          };
+        }
+      } catch {
+        // Fall through to unregistered
+      }
+    }
+
+    return {
+      address,
+      status: 'unregistered',
+      stake: '0',
+      registeredAt: null,
+    };
   }
 }
 
