@@ -38,7 +38,7 @@ It is the evidence for the sprint's ~85% completion estimate. Be honest, not opt
 | `CONTRIBUTING.md` | ✅ Done | Setup, contribution areas, open design decisions, PR checklist |
 | `profile-registry` contract | ✅ Done | Worker identity, key rotation, metadata hash, SEP-10/KYC Sybil uniqueness proofs |
 | Dispute resolution | ✅ Done | `dispute_attestation` / `resolve_dispute` on-chain + `POST /api/v1/issuer/dispute` + Angular UI |
-| Stellar Testnet deployment | ✅ Done | Deployed & initialized: `ISSUER=CCS2IE...IHQV`, `ATTEST=CATVTX...DQQW`, `PROFILE=CBMAC4...KREE` |
+| Stellar Testnet deployment | ✅ Done | Deployed & initialized (v2 hardened + schema + k-of-n): `ISSUER=CDFDN3...TUMK`, `ATTEST=CBKITV...3VIO`, `PROFILE=CARM6L...OWCX` |
 
 ---
 
