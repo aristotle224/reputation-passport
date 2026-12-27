@@ -27,14 +27,13 @@ Gig workers today rebuild their reputation from zero every time they join a new 
 
 ## Why this exists
 
-Delivery, rideshare, and freelance platforms each maintain their own closed reputation system. A courier with 10,000 completed deliveries and a 4.9-star rating on one app starts a competing app with **nothing**. This is bad for workers (lost leverage, lost income during the ramp-up period) and bad for platforms (higher fraud risk from unverifiable newcomers, no shared signal to screen against).
+Reputation on Stellar shouldn't be locked inside individual apps or limited to Web2 gig platforms that have little incentive to share their data. **reputation-passport** is a **schema-agnostic Soroban attestation primitive** focused on Stellar-aligned ecosystems where shared trust creates immediate mutual upside:
 
-**reputation-passport** provides a neutral, platform-agnostic ledger of work history that:
+- **Anchor & remittance credit history** — SEP-10 / SEP-24 anchors can attest to repayment reliability, settlement history, and verified KYC uniqueness (no PII on-chain).
+- **Soroban freelance, bounty & SCF grant ecosystems** — protocols can issue non-revocable milestone/grant completions and bounty delivery records using custom schemas.
+- **DeFi undercollateralized lending signals** — lending protocols can verify borrower attestation histories directly on-chain via the SDK without trusting a centralized API.
 
-- Workers **own** (tied to their own wallet/identity, portable across every platform).
-- Platforms **write to** (as an authenticated, registered issuer) and **read from** (to make onboarding/trust decisions).
-- Nobody can silently rewrite or delete (append-only, on-chain, publicly auditable).
-- Doesn't require workers to trust *any single platform* — or trust reputation-passport itself — since every derived score can be recomputed and checked against raw on-chain facts.
+Workers and builders **own** their history (tied to their wallet with key rotation), platforms **register schemas and attest** (backed by SEP-41 stake), and anyone can **verify directly on-chain** with multisig-governed registries and Soroban TTL lifecycle extensions.
 
 ---
 

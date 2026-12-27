@@ -310,3 +310,79 @@ fn dispute_and_resolve_revokes_when_not_upheld() {
     assert!(!ar.is_disputed(&worker, &issuer, &nonce));
     assert!(ar.get_attestation(&worker, &issuer, &nonce).revoked);
 }
+
+#[test]
+fn schema_register_write_and_revoke_lifecycle() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (ar, ir, _admin, issuer) = setup_env(&env);
+    let creator = Address::generate(&env);
+    let worker = Address::generate(&env);
+
+    ir.register_issuer(&issuer, &200_i128);
+
+    let schema_id = BytesN::from_array(&env, &[0x42u8; 32]);
+    let uri_hash = BytesN::from_array(&env, &[0x11u8; 32]);
+    let data_hash = BytesN::from_array(&env, &[0x22u8; 32]);
+    let name = soroban_sdk::Symbol::new(&env, "anchor_repay");
+
+    ar.register_schema(&creator, &schema_id, &name, &uri_hash, &true);
+    let schema = ar.get_schema(&schema_id);
+    assert_eq!(schema.name, name);
+    assert!(schema.revocable);
+
+    // Duplicate registration fails.
+    assert_eq!(
+        ar.try_register_schema(&creator, &schema_id, &name, &uri_hash, &true)
+            .unwrap_err()
+            .unwrap(),
+        Error::SchemaAlreadyExists
+    );
+
+    let nonce = ar.write_schema_attestation(
+        &schema_id,
+        &issuer,
+        &worker,
+        &data_hash,
+        &495,
+        &10,
+    );
+    assert_eq!(nonce, 0);
+
+    let att = ar.get_schema_attestation(&worker, &schema_id, &issuer, &nonce);
+    assert_eq!(att.score, 495);
+    assert_eq!(att.weight, 10);
+    assert!(!att.revoked);
+
+    ar.revoke_schema_attestation(&schema_id, &issuer, &worker, &nonce);
+    assert!(ar.get_schema_attestation(&worker, &schema_id, &issuer, &nonce).revoked);
+}
+
+#[test]
+fn non_revocable_schema_blocks_revocation() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (ar, ir, _admin, issuer) = setup_env(&env);
+    let creator = Address::generate(&env);
+    let worker = Address::generate(&env);
+
+    ir.register_issuer(&issuer, &200_i128);
+
+    let schema_id = BytesN::from_array(&env, &[0x99u8; 32]);
+    let uri_hash = BytesN::from_array(&env, &[0x11u8; 32]);
+    let data_hash = BytesN::from_array(&env, &[0x22u8; 32]);
+    let name = soroban_sdk::Symbol::new(&env, "scf_grant");
+
+    ar.register_schema(&creator, &schema_id, &name, &uri_hash, &false);
+    let nonce = ar.write_schema_attestation(
+        &schema_id,
+        &issuer,
+        &worker,
+        &data_hash,
+        &500,
+        &5,
+    );
+
+    let res = ar.try_revoke_schema_attestation(&schema_id, &issuer, &worker, &nonce);
+    assert_eq!(res.unwrap_err().unwrap(), Error::Unauthorized);
+}

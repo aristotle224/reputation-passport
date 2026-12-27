@@ -29,6 +29,47 @@ export interface IssuerRegisteredEvent {
   stake: bigint;
 }
 
+export interface AttestationRefEvent {
+  issuer: string;
+  subject: string;
+  nonce: bigint;
+}
+
+export interface IssuerStatusEvent {
+  issuer: string;
+  status: 'active' | 'suspended' | 'delisted';
+}
+
+export interface StakeUpdatedEvent {
+  issuer: string;
+  newStake: bigint;
+}
+
+export interface SchemaRegisteredEvent {
+  schemaId: string;
+  creator: string;
+  name: string;
+  revocable: boolean;
+}
+
+export interface SchemaAttestationWrittenEvent {
+  schemaId: string;
+  issuer: string;
+  subject: string;
+  nonce: bigint;
+  dataHash: string;
+  score: number;
+  weight: number;
+  timestamp: number;
+}
+
+export interface SchemaAttestationRevokedEvent {
+  schemaId: string;
+  issuer: string;
+  subject: string;
+  nonce: bigint;
+}
+
 @Injectable()
 export class IndexerService implements OnApplicationBootstrap {
   private readonly logger = new Logger(IndexerService.name);
@@ -97,8 +138,22 @@ export class IndexerService implements OnApplicationBootstrap {
       const parsed = this.parseEvent(event as unknown as SorobanRpc.Api.RawEventResponse);
       if (parsed?.type === 'attestation_written') {
         await this.persistAttestation(parsed.data as AttestationWrittenEvent, ledger);
+      } else if (parsed?.type === 'attestation_revoked') {
+        await this.persistAttestationRevoked(parsed.data as AttestationRefEvent);
+      } else if (parsed?.type === 'attestation_disputed') {
+        await this.persistAttestationDisputed(parsed.data as AttestationRefEvent);
       } else if (parsed?.type === 'issuer_registered') {
         await this.persistIssuer(parsed.data as IssuerRegisteredEvent, ledger);
+      } else if (parsed?.type === 'issuer_status') {
+        await this.persistIssuerStatus(parsed.data as IssuerStatusEvent);
+      } else if (parsed?.type === 'stake_updated') {
+        await this.persistStakeUpdated(parsed.data as StakeUpdatedEvent);
+      } else if (parsed?.type === 'schema_registered') {
+        await this.persistSchema(parsed.data as SchemaRegisteredEvent, ledger);
+      } else if (parsed?.type === 'schema_att_written') {
+        await this.persistSchemaAttestation(parsed.data as SchemaAttestationWrittenEvent, ledger);
+      } else if (parsed?.type === 'schema_att_revoked') {
+        await this.persistSchemaAttestationRevoked(parsed.data as SchemaAttestationRevokedEvent);
       }
     }
 
@@ -118,8 +173,35 @@ export class IndexerService implements OnApplicationBootstrap {
       if (firstTopic === 'attestation_written') {
         return { type: 'attestation_written', data: this.parseAttestationWritten(topics, event) };
       }
+      if (firstTopic === 'attestation_revoked') {
+        return { type: 'attestation_revoked', data: this.parseAttestationRef(topics, event) };
+      }
+      if (firstTopic === 'attestation_disputed') {
+        return { type: 'attestation_disputed', data: this.parseAttestationDisputed(topics, event) };
+      }
       if (firstTopic === 'issuer_registered') {
         return { type: 'issuer_registered', data: this.parseIssuerRegistered(topics, event) };
+      }
+      if (firstTopic === 'issuer_suspended') {
+        return { type: 'issuer_status', data: this.parseIssuerStatus(topics, 'suspended') };
+      }
+      if (firstTopic === 'issuer_reactivated') {
+        return { type: 'issuer_status', data: this.parseIssuerStatus(topics, 'active') };
+      }
+      if (firstTopic === 'issuer_delisted') {
+        return { type: 'issuer_status', data: this.parseIssuerStatus(topics, 'delisted') };
+      }
+      if (firstTopic === 'stake_updated') {
+        return { type: 'stake_updated', data: this.parseStakeUpdated(topics, event) };
+      }
+      if (firstTopic === 'schema_registered') {
+        return { type: 'schema_registered', data: this.parseSchemaRegistered(topics, event) };
+      }
+      if (firstTopic === 'schema_att_written') {
+        return { type: 'schema_att_written', data: this.parseSchemaAttestationWritten(topics, event) };
+      }
+      if (firstTopic === 'schema_att_revoked') {
+        return { type: 'schema_att_revoked', data: this.parseSchemaAttestationRevoked(topics, event) };
       }
       return null;
     } catch {
@@ -184,6 +266,144 @@ export class IndexerService implements OnApplicationBootstrap {
     }
   }
 
+  private parseAttestationRef(
+    topics: xdr.ScVal[],
+    event: SorobanRpc.Api.RawEventResponse,
+  ): AttestationRefEvent | null {
+    try {
+      const subject = this.scValToAddress(topics[1]);
+      if (!subject) return null;
+      const map = xdr.ScVal.fromXDR(event.value, 'base64').map();
+      if (!map) return null;
+      const get = (key: string) => map.find((e) => e.key().sym()?.toString() === key)?.val();
+      const issuer = this.scValToAddress(get('issuer'));
+      if (!issuer) return null;
+      return { subject, issuer, nonce: BigInt(get('nonce')?.u64().toString() ?? '0') };
+    } catch {
+      return null;
+    }
+  }
+
+  private parseAttestationDisputed(
+    topics: xdr.ScVal[],
+    event: SorobanRpc.Api.RawEventResponse,
+  ): AttestationRefEvent | null {
+    try {
+      const subject = this.scValToAddress(topics[1]);
+      if (!subject) return null;
+      const vec = xdr.ScVal.fromXDR(event.value, 'base64').vec();
+      if (!vec || vec.length < 2) return null;
+      const issuer = this.scValToAddress(vec[0]);
+      if (!issuer) return null;
+      return { subject, issuer, nonce: BigInt(vec[1].u64().toString()) };
+    } catch {
+      return null;
+    }
+  }
+
+  private parseIssuerStatus(
+    topics: xdr.ScVal[],
+    status: 'active' | 'suspended' | 'delisted',
+  ): IssuerStatusEvent | null {
+    const issuer = this.scValToAddress(topics[1]);
+    return issuer ? { issuer, status } : null;
+  }
+
+  private parseStakeUpdated(
+    topics: xdr.ScVal[],
+    event: SorobanRpc.Api.RawEventResponse,
+  ): StakeUpdatedEvent | null {
+    try {
+      const issuer = this.scValToAddress(topics[1]);
+      if (!issuer) return null;
+      const map = xdr.ScVal.fromXDR(event.value, 'base64').map();
+      if (!map) return null;
+      const stakeI128 = map.find((e) => e.key().sym()?.toString() === 'new_stake')?.val().i128();
+      const newStake = stakeI128
+        ? BigInt(stakeI128.hi().toString()) * BigInt(2 ** 64) + BigInt(stakeI128.lo().toString())
+        : 0n;
+      return { issuer, newStake };
+    } catch {
+      return null;
+    }
+  }
+
+  private parseSchemaRegistered(
+    topics: xdr.ScVal[],
+    event: SorobanRpc.Api.RawEventResponse,
+  ): SchemaRegisteredEvent | null {
+    try {
+      const schemaIdBytes = topics[1]?.bytes();
+      if (!schemaIdBytes) return null;
+      const map = xdr.ScVal.fromXDR(event.value, 'base64').map();
+      if (!map) return null;
+      const get = (key: string) => map.find((e) => e.key().sym()?.toString() === key)?.val();
+      const creator = this.scValToAddress(get('creator'));
+      if (!creator) return null;
+      return {
+        schemaId: Buffer.from(schemaIdBytes).toString('hex'),
+        creator,
+        name: get('name')?.sym()?.toString() ?? '',
+        revocable: get('revocable')?.b() ?? true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private parseSchemaAttestationWritten(
+    topics: xdr.ScVal[],
+    event: SorobanRpc.Api.RawEventResponse,
+  ): SchemaAttestationWrittenEvent | null {
+    try {
+      const subject = this.scValToAddress(topics[1]);
+      if (!subject) return null;
+      const map = xdr.ScVal.fromXDR(event.value, 'base64').map();
+      if (!map) return null;
+      const get = (key: string) => map.find((e) => e.key().sym()?.toString() === key)?.val();
+      const issuer = this.scValToAddress(get('issuer'));
+      const schemaIdBytes = get('schema_id')?.bytes();
+      const dataHashBytes = get('data_hash')?.bytes();
+      if (!issuer || !schemaIdBytes || !dataHashBytes) return null;
+      return {
+        schemaId: Buffer.from(schemaIdBytes).toString('hex'),
+        issuer,
+        subject,
+        nonce: BigInt(get('nonce')?.u64().toString() ?? '0'),
+        dataHash: Buffer.from(dataHashBytes).toString('hex'),
+        score: get('score')?.u32() ?? 0,
+        weight: get('weight')?.u32() ?? 0,
+        timestamp: Number(get('timestamp')?.u64().toString() ?? '0'),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private parseSchemaAttestationRevoked(
+    topics: xdr.ScVal[],
+    event: SorobanRpc.Api.RawEventResponse,
+  ): SchemaAttestationRevokedEvent | null {
+    try {
+      const subject = this.scValToAddress(topics[1]);
+      if (!subject) return null;
+      const map = xdr.ScVal.fromXDR(event.value, 'base64').map();
+      if (!map) return null;
+      const get = (key: string) => map.find((e) => e.key().sym()?.toString() === key)?.val();
+      const issuer = this.scValToAddress(get('issuer'));
+      const schemaIdBytes = get('schema_id')?.bytes();
+      if (!issuer || !schemaIdBytes) return null;
+      return {
+        schemaId: Buffer.from(schemaIdBytes).toString('hex'),
+        issuer,
+        subject,
+        nonce: BigInt(get('nonce')?.u64().toString() ?? '0'),
+      };
+    } catch {
+      return null;
+    }
+  }
+
   // ── Persistence ──────────────────────────────────────────────────────────
 
   async persistAttestation(
@@ -215,6 +435,90 @@ export class IndexerService implements OnApplicationBootstrap {
        VALUES ($1,$2,'active',$3)
        ON CONFLICT (address) DO NOTHING`,
       [event.issuer, event.stake.toString(), ledger],
+    );
+  }
+
+  async persistAttestationRevoked(event: AttestationRefEvent): Promise<void> {
+    await this.pool.query(
+      `UPDATE attestations
+          SET revoked = TRUE, disputed = FALSE
+        WHERE issuer_address = $1
+          AND subject_address = $2
+          AND nonce = $3`,
+      [event.issuer, event.subject, event.nonce.toString()],
+    );
+  }
+
+  async persistAttestationDisputed(event: AttestationRefEvent): Promise<void> {
+    await this.pool.query(
+      `UPDATE attestations
+          SET disputed = TRUE
+        WHERE issuer_address = $1
+          AND subject_address = $2
+          AND nonce = $3`,
+      [event.issuer, event.subject, event.nonce.toString()],
+    );
+  }
+
+  async persistIssuerStatus(event: IssuerStatusEvent): Promise<void> {
+    await this.pool.query(
+      `UPDATE issuers
+          SET status = $1
+        WHERE address = $2`,
+      [event.status, event.issuer],
+    );
+  }
+
+  async persistStakeUpdated(event: StakeUpdatedEvent): Promise<void> {
+    await this.pool.query(
+      `UPDATE issuers
+          SET stake = $1
+        WHERE address = $2`,
+      [event.newStake.toString(), event.issuer],
+    );
+  }
+
+  async persistSchema(event: SchemaRegisteredEvent, ledger: number): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO schemas (schema_id, creator_address, name, revocable, ledger_sequence)
+       VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (schema_id) DO NOTHING`,
+      [event.schemaId, event.creator, event.name, event.revocable, ledger],
+    );
+  }
+
+  async persistSchemaAttestation(
+    event: SchemaAttestationWrittenEvent,
+    ledger: number,
+  ): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO schema_attestations
+         (schema_id, issuer_address, subject_address, nonce, data_hash, score, weight, timestamp, ledger_sequence)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (schema_id, issuer_address, subject_address, nonce) DO NOTHING`,
+      [
+        event.schemaId,
+        event.issuer,
+        event.subject,
+        event.nonce.toString(),
+        event.dataHash,
+        event.score,
+        event.weight,
+        event.timestamp.toString(),
+        ledger,
+      ],
+    );
+  }
+
+  async persistSchemaAttestationRevoked(event: SchemaAttestationRevokedEvent): Promise<void> {
+    await this.pool.query(
+      `UPDATE schema_attestations
+          SET revoked = TRUE
+        WHERE schema_id = $1
+          AND issuer_address = $2
+          AND subject_address = $3
+          AND nonce = $4`,
+      [event.schemaId, event.issuer, event.subject, event.nonce.toString()],
     );
   }
 

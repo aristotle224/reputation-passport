@@ -24,9 +24,13 @@ import { buildAndSubmit, invokeReadOnly, hexToBytes32 } from './contracts';
 import type {
   AttestInput,
   Attestation,
+  AttestationKey,
   JobType,
+  OnChainVerificationResult,
+  RegisterSchemaInput,
   ReputationClientConfig,
   ReputationScore,
+  SchemaAttestInput,
 } from './types';
 
 export class ReputationClient {
@@ -114,6 +118,172 @@ export class ReputationClient {
       this.contractIds.attestationRegistry,
       'write_attestation',
       args,
+    );
+  }
+
+  /**
+   * Register a new schema on-chain for typed, protocol-agnostic attestations.
+   */
+  async registerSchema(input: RegisterSchemaInput): Promise<string> {
+    if (!this.config.issuerKey) {
+      throw new Error('ReputationClient: issuerKey is required for registerSchema().');
+    }
+    if (!this.contractIds.attestationRegistry) {
+      throw new Error('ReputationClient: attestationRegistry contract ID is not configured.');
+    }
+
+    const keypair = Keypair.fromSecret(this.config.issuerKey);
+    const args: xdr.ScVal[] = [
+      nativeToScVal(keypair.publicKey(), { type: 'address' }),
+      xdr.ScVal.scvBytes(Buffer.from(hexToBytes32(input.schemaId))),
+      xdr.ScVal.scvSymbol(input.name),
+      xdr.ScVal.scvBytes(Buffer.from(hexToBytes32(input.uriHash))),
+      nativeToScVal(input.revocable, { type: 'bool' }),
+    ];
+
+    return buildAndSubmit(
+      this.server,
+      keypair,
+      this.networkConfig,
+      this.contractIds.attestationRegistry,
+      'register_schema',
+      args,
+    );
+  }
+
+  /**
+   * Write a schema-typed attestation on-chain.
+   */
+  async attestWithSchema(input: SchemaAttestInput): Promise<string> {
+    if (!this.config.issuerKey) {
+      throw new Error('ReputationClient: issuerKey is required for attestWithSchema().');
+    }
+    if (!this.contractIds.attestationRegistry) {
+      throw new Error('ReputationClient: attestationRegistry contract ID is not configured.');
+    }
+
+    const keypair = Keypair.fromSecret(this.config.issuerKey);
+    const args: xdr.ScVal[] = [
+      xdr.ScVal.scvBytes(Buffer.from(hexToBytes32(input.schemaId))),
+      nativeToScVal(keypair.publicKey(), { type: 'address' }),
+      nativeToScVal(input.subject, { type: 'address' }),
+      xdr.ScVal.scvBytes(Buffer.from(hexToBytes32(input.dataHash))),
+      nativeToScVal(input.score, { type: 'u32' }),
+      nativeToScVal(input.weight, { type: 'u32' }),
+    ];
+
+    return buildAndSubmit(
+      this.server,
+      keypair,
+      this.networkConfig,
+      this.contractIds.attestationRegistry,
+      'write_schema_attestation',
+      args,
+    );
+  }
+
+  /**
+   * Directly verify an attestation record on-chain via Soroban RPC simulation
+   * (zero trust in the backend indexer or API).
+   */
+  async verifyAttestationOnChain(
+    subject: string,
+    issuer: string,
+    nonce: bigint | number,
+  ): Promise<OnChainVerificationResult> {
+    const nonceBig = typeof nonce === 'bigint' ? nonce : BigInt(nonce);
+    if (!this.contractIds.attestationRegistry) {
+      return {
+        verified: false,
+        issuer,
+        subject,
+        nonce: nonceBig,
+        revoked: null,
+        rating: null,
+        weight: null,
+        timestamp: null,
+        evidenceHash: null,
+        error: 'attestationRegistry contract ID is not configured',
+      };
+    }
+
+    const sourceKey = this.config.issuerKey
+      ? Keypair.fromSecret(this.config.issuerKey).publicKey()
+      : Keypair.random().publicKey();
+
+    try {
+      const retval = await invokeReadOnly(
+        this.server,
+        this.networkConfig,
+        sourceKey,
+        this.contractIds.attestationRegistry,
+        'get_attestation',
+        [
+          nativeToScVal(subject, { type: 'address' }),
+          nativeToScVal(issuer, { type: 'address' }),
+          nativeToScVal(nonceBig, { type: 'u64' }),
+        ],
+      );
+
+      const raw = scValToNative(retval) as Record<string, unknown> | null;
+      if (!raw || typeof raw !== 'object') {
+        return {
+          verified: false,
+          issuer,
+          subject,
+          nonce: nonceBig,
+          revoked: null,
+          rating: null,
+          weight: null,
+          timestamp: null,
+          evidenceHash: null,
+          error: 'Attestation not found on-chain',
+        };
+      }
+
+      const evidenceRaw = raw['evidence_hash'];
+      const evidenceHash =
+        evidenceRaw instanceof Uint8Array
+          ? Buffer.from(evidenceRaw).toString('hex')
+          : typeof evidenceRaw === 'string'
+            ? evidenceRaw
+            : null;
+
+      return {
+        verified: true,
+        issuer,
+        subject,
+        nonce: nonceBig,
+        revoked: Boolean(raw['revoked']),
+        rating: typeof raw['rating'] === 'number' ? raw['rating'] : Number(raw['rating'] ?? 0),
+        weight: typeof raw['weight'] === 'number' ? raw['weight'] : Number(raw['weight'] ?? 0),
+        timestamp: Number(raw['timestamp'] ?? 0),
+        evidenceHash,
+      };
+    } catch (err) {
+      return {
+        verified: false,
+        issuer,
+        subject,
+        nonce: nonceBig,
+        revoked: null,
+        rating: null,
+        weight: null,
+        timestamp: null,
+        evidenceHash: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /**
+   * Verify a batch of `(subject, issuer, nonce)` attestation keys directly on-chain.
+   */
+  async verifyAttestationsOnChain(
+    keys: AttestationKey[],
+  ): Promise<OnChainVerificationResult[]> {
+    return Promise.all(
+      keys.map((k) => this.verifyAttestationOnChain(k.subject, k.issuer, k.nonce)),
     );
   }
 

@@ -36,7 +36,10 @@ rotate_key(old_key, new_key)           → record moved, old key removed
 
 mod events;
 
-use reputation_passport_shared::Error;
+use reputation_passport_shared::{
+    Error, INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND_TO,
+    PERSISTENT_TTL_THRESHOLD,
+};
 use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env, Symbol};
 
 #[cfg(test)]
@@ -117,6 +120,8 @@ impl ProfileRegistryContract {
             metadata_hash,
         };
         env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         events::emit_registered(&env, &worker);
         Ok(())
@@ -142,6 +147,8 @@ impl ProfileRegistryContract {
 
         record.metadata_hash = metadata_hash;
         env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         events::emit_metadata_updated(&env, &worker);
         Ok(())
@@ -256,9 +263,22 @@ impl ProfileRegistryContract {
 
     /// Return the contract admin address.
     pub fn get_admin(env: Env) -> Address {
+        Self::extend_instance_ttl(&env);
         env.storage()
             .instance()
             .get(&DataKey::Admin)
             .expect("contract not initialized")
+    }
+
+    fn extend_instance_ttl(env: &Env) {
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND_TO);
+    }
+
+    fn extend_persistent_ttl(env: &Env, key: &DataKey) {
+        env.storage()
+            .persistent()
+            .extend_ttl(key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND_TO);
     }
 }

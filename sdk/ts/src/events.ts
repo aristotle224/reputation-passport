@@ -35,6 +35,35 @@ export interface IssuerRegisteredEvent {
   stake: bigint;
 }
 
+export interface AttestationRevokedEvent {
+  issuer: string;
+  subject: string;
+  nonce: bigint;
+}
+
+export interface IssuerStatusEvent {
+  issuer: string;
+  status: 'active' | 'suspended' | 'delisted';
+}
+
+export interface SchemaRegisteredEvent {
+  schemaId: string;
+  creator: string;
+  name: string;
+  revocable: boolean;
+}
+
+export interface SchemaAttestationWrittenEvent {
+  schemaId: string;
+  issuer: string;
+  subject: string;
+  nonce: bigint;
+  dataHash: string;
+  score: number;
+  weight: number;
+  timestamp: number;
+}
+
 // ── Parsers ────────────────────────────────────────────────────────────────
 
 /**
@@ -128,6 +157,111 @@ export function parseIssuerRegisteredEvent(
     const stake = BigInt(stakeI128.hi().toString()) * BigInt(2 ** 64) + BigInt(stakeI128.lo().toString());
 
     return { issuer, stake };
+  } catch {
+    return null;
+  }
+}
+
+/** Parse an `attestation_revoked` event from Soroban RPC. */
+export function parseAttestationRevokedEvent(
+  event: SorobanRpc.Api.RawEventResponse,
+): AttestationRevokedEvent | null {
+  try {
+    const topics = event.topic.map((t) => xdr.ScVal.fromXDR(t, 'base64'));
+    if (topics.length < 2 || topics[0]?.sym()?.toString() !== 'attestation_revoked') return null;
+    const subject = scValToAddress(topics[1]);
+    if (!subject) return null;
+    const map = xdr.ScVal.fromXDR(event.value, 'base64').map();
+    if (!map) return null;
+    const get = (k: string) => map.find((e) => e.key().sym()?.toString() === k)?.val();
+    const issuerVal = get('issuer');
+    const nonceVal = get('nonce');
+    if (!issuerVal || !nonceVal) return null;
+    const issuer = scValToAddress(issuerVal);
+    if (!issuer) return null;
+    return { issuer, subject, nonce: BigInt(nonceVal.u64().toString()) };
+  } catch {
+    return null;
+  }
+}
+
+/** Parse `issuer_suspended`, `issuer_reactivated`, or `issuer_delisted` events. */
+export function parseIssuerStatusEvent(
+  event: SorobanRpc.Api.RawEventResponse,
+): IssuerStatusEvent | null {
+  try {
+    const topics = event.topic.map((t) => xdr.ScVal.fromXDR(t, 'base64'));
+    if (topics.length < 2) return null;
+    const topic = topics[0]?.sym()?.toString();
+    const statusMap: Record<string, 'active' | 'suspended' | 'delisted'> = {
+      issuer_suspended: 'suspended',
+      issuer_reactivated: 'active',
+      issuer_delisted: 'delisted',
+    };
+    const status = topic ? statusMap[topic] : undefined;
+    if (!status) return null;
+    const issuer = scValToAddress(topics[1]);
+    return issuer ? { issuer, status } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Parse a `schema_registered` event from Soroban RPC. */
+export function parseSchemaRegisteredEvent(
+  event: SorobanRpc.Api.RawEventResponse,
+): SchemaRegisteredEvent | null {
+  try {
+    const topics = event.topic.map((t) => xdr.ScVal.fromXDR(t, 'base64'));
+    if (topics.length < 2 || topics[0]?.sym()?.toString() !== 'schema_registered') return null;
+    const schemaIdBytes = topics[1]?.bytes();
+    if (!schemaIdBytes) return null;
+    const map = xdr.ScVal.fromXDR(event.value, 'base64').map();
+    if (!map) return null;
+    const get = (k: string) => map.find((e) => e.key().sym()?.toString() === k)?.val();
+    const creatorVal = get('creator');
+    if (!creatorVal) return null;
+    const creator = scValToAddress(creatorVal);
+    if (!creator) return null;
+    return {
+      schemaId: Buffer.from(schemaIdBytes).toString('hex'),
+      creator,
+      name: get('name')?.sym()?.toString() ?? '',
+      revocable: get('revocable')?.b() ?? true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Parse a `schema_att_written` event from Soroban RPC. */
+export function parseSchemaAttestationWrittenEvent(
+  event: SorobanRpc.Api.RawEventResponse,
+): SchemaAttestationWrittenEvent | null {
+  try {
+    const topics = event.topic.map((t) => xdr.ScVal.fromXDR(t, 'base64'));
+    if (topics.length < 2 || topics[0]?.sym()?.toString() !== 'schema_att_written') return null;
+    const subject = scValToAddress(topics[1]);
+    if (!subject) return null;
+    const map = xdr.ScVal.fromXDR(event.value, 'base64').map();
+    if (!map) return null;
+    const get = (k: string) => map.find((e) => e.key().sym()?.toString() === k)?.val();
+    const issuerVal = get('issuer');
+    const schemaIdBytes = get('schema_id')?.bytes();
+    const dataHashBytes = get('data_hash')?.bytes();
+    if (!issuerVal || !schemaIdBytes || !dataHashBytes) return null;
+    const issuer = scValToAddress(issuerVal);
+    if (!issuer) return null;
+    return {
+      schemaId: Buffer.from(schemaIdBytes).toString('hex'),
+      issuer,
+      subject,
+      nonce: BigInt(get('nonce')?.u64().toString() ?? '0'),
+      dataHash: Buffer.from(dataHashBytes).toString('hex'),
+      score: get('score')?.u32() ?? 0,
+      weight: get('weight')?.u32() ?? 0,
+      timestamp: Number(get('timestamp')?.u64().toString() ?? '0'),
+    };
   } catch {
     return null;
   }

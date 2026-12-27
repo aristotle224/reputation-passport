@@ -79,6 +79,53 @@ export interface AttestInput {
   evidenceHash: string;
 }
 
+/** Input to ReputationClient.registerSchema(). */
+export interface RegisterSchemaInput {
+  /** 32-byte hex schema identifier. */
+  schemaId: string;
+  /** Short schema symbol name (<=32 chars), e.g. 'anchor_repay', 'scf_grant'. */
+  name: string;
+  /** 32-byte hex hash pointing to schema definition (IPFS/Arweave/URI). */
+  uriHash: string;
+  /** Whether attestations under this schema can be revoked. */
+  revocable: boolean;
+}
+
+/** Input to ReputationClient.attestWithSchema(). */
+export interface SchemaAttestInput {
+  /** 32-byte hex schema identifier. */
+  schemaId: string;
+  /** Subject Stellar address. */
+  subject: string;
+  /** 32-byte hex hash of schema-encoded off-chain payload. */
+  dataHash: string;
+  /** Normalized score (0–500). */
+  score: number;
+  /** Relative weight (> 0). */
+  weight: number;
+}
+
+/** Key tuple used for direct on-chain verification. */
+export interface AttestationKey {
+  subject: string;
+  issuer: string;
+  nonce: bigint | number;
+}
+
+/** Result of a direct on-chain attestation verification call. */
+export interface OnChainVerificationResult {
+  verified: boolean;
+  issuer: string;
+  subject: string;
+  nonce: bigint;
+  revoked: boolean | null;
+  rating: number | null;
+  weight: number | null;
+  timestamp: number | null;
+  evidenceHash: string | null;
+  error?: string;
+}
+
 /** Configuration for ReputationClient. */
 export interface ReputationClientConfig {
   network: 'testnet' | 'mainnet';

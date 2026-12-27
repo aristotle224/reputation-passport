@@ -15,4 +15,7 @@ mod errors;
 mod types;
 
 pub use errors::Error;
-pub use types::{IssuerStatus, JobType};
+pub use types::{
+    Governance, IssuerStatus, JobType, INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD,
+    PERSISTENT_TTL_EXTEND_TO, PERSISTENT_TTL_THRESHOLD,
+};

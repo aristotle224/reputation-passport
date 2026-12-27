@@ -1,4 +1,25 @@
-use soroban_sdk::contracttype;
+use soroban_sdk::{contracttype, Address, Vec};
+
+/// Soroban ledger TTL constants (~5s/ledger).
+/// Threshold: ~1 day (17_280 ledgers). Extend to: ~30 days (518_400 ledgers).
+pub const INSTANCE_TTL_THRESHOLD: u32 = 17_280;
+pub const INSTANCE_TTL_EXTEND_TO: u32 = 518_400;
+/// Persistent records: Threshold ~7 days (120_960), Extend to ~180 days (3_110_400).
+pub const PERSISTENT_TTL_THRESHOLD: u32 = 120_960;
+pub const PERSISTENT_TTL_EXTEND_TO: u32 = 3_110_400;
+
+/// Multisig governance configuration for protocol admin operations.
+///
+/// When configured on a contract, `require_admin` enforces that all
+/// listed `signers` authorize the call (and `threshold` is validated against
+/// `signers.len()`). In Soroban, callers pass the exact `threshold` subset
+/// or configure a k-of-n quorum of signers / Soroban smart-wallet multisig.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Governance {
+    pub signers: Vec<Address>,
+    pub threshold: u32,
+}
 
 /// Lifecycle status of a registered issuer (platform).
 ///

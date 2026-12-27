@@ -146,4 +146,48 @@ describe('ReputationClient', () => {
       expect(profile.attestationCount).toBe(0);
     });
   });
+
+  describe('verifyAttestationOnChain()', () => {
+    it('returns verified: false when contract ID is missing', async () => {
+      const client = new ReputationClient({ network: 'testnet' });
+      const res = await client.verifyAttestationOnChain('GWORKER', 'GISSUER', 0n);
+      expect(res.verified).toBe(false);
+      expect(res.error).toContain('not configured');
+    });
+
+    it('batch-verifies multiple attestation keys', async () => {
+      const client = new ReputationClient({ network: 'testnet' });
+      const results = await client.verifyAttestationsOnChain([
+        { subject: 'GWORKER', issuer: 'GISSUER', nonce: 0 },
+        { subject: 'GWORKER', issuer: 'GISSUER', nonce: 1 },
+      ]);
+      expect(results).toHaveLength(2);
+      expect(results[0].nonce).toBe(0n);
+      expect(results[1].nonce).toBe(1n);
+    });
+  });
+
+  describe('registerSchema() / attestWithSchema()', () => {
+    it('throws when issuerKey is missing', async () => {
+      const client = new ReputationClient({ network: 'testnet' });
+      await expect(
+        client.registerSchema({
+          schemaId: 'a'.repeat(64),
+          name: 'scf_grant',
+          uriHash: 'b'.repeat(64),
+          revocable: false,
+        }),
+      ).rejects.toThrow('issuerKey is required');
+
+      await expect(
+        client.attestWithSchema({
+          schemaId: 'a'.repeat(64),
+          subject: 'GWORKER',
+          dataHash: 'c'.repeat(64),
+          score: 500,
+          weight: 5,
+        }),
+      ).rejects.toThrow('issuerKey is required');
+    });
+  });
 });

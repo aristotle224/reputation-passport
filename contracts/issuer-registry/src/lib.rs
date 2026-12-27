@@ -43,8 +43,11 @@ issuer address itself.
 mod events;
 mod storage;
 
-use reputation_passport_shared::{Error, IssuerStatus};
-use soroban_sdk::{contract, contractimpl, contracttype, token::TokenClient, Address, Env};
+use reputation_passport_shared::{
+    Error, Governance, IssuerStatus, INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD,
+    PERSISTENT_TTL_EXTEND_TO, PERSISTENT_TTL_THRESHOLD,
+};
+use soroban_sdk::{contract, contractimpl, contracttype, token::TokenClient, Address, Env, Vec};
 
 pub use storage::IssuerRecord;
 
@@ -63,6 +66,8 @@ pub enum DataKey {
     MinStake,
     /// Optional SEP-41 token used to lock issuer stake on-chain.
     StakeToken,
+    /// Optional multisig governance council overriding single-key Admin checks.
+    Governance,
 }
 
 // ── Contract ────────────────────────────────────────────────────────────────
@@ -102,7 +107,38 @@ impl IssuerRegistryContract {
         env.storage()
             .instance()
             .set(&DataKey::StakeToken, &stake_token);
+        Self::extend_instance_ttl(&env);
         Ok(())
+    }
+
+    /// Rotate the admin address (e.g., to a Stellar multisig account or Soroban
+    /// governance contract). Requires current admin/governance authorization.
+    pub fn set_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+        Self::require_admin(&env)?;
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        Self::extend_instance_ttl(&env);
+        Ok(())
+    }
+
+    /// Configure a multisig governance council. Once set, all admin-gated
+    /// operations (`suspend_issuer`, `reactivate_issuer`, `delist_issuer`,
+    /// `slash_stake`, `set_stake_token`, `set_admin`, `set_governance`)
+    /// require authorization from the configured governance signers.
+    pub fn set_governance(env: Env, signers: Vec<Address>, threshold: u32) -> Result<(), Error> {
+        Self::require_admin(&env)?;
+        if signers.is_empty() || threshold == 0 || threshold > signers.len() {
+            return Err(Error::InvalidGovernance);
+        }
+        let gov = Governance { signers, threshold };
+        env.storage().instance().set(&DataKey::Governance, &gov);
+        Self::extend_instance_ttl(&env);
+        Ok(())
+    }
+
+    /// Return the configured multisig governance council, if any.
+    pub fn get_governance(env: Env) -> Option<Governance> {
+        Self::extend_instance_ttl(&env);
+        env.storage().instance().get(&DataKey::Governance)
     }
 
     // ── Issuer write operations ──────────────────────────────────────────
@@ -155,6 +191,8 @@ impl IssuerRegistryContract {
             registered_at: env.ledger().timestamp(),
         };
         env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         events::emit_registered(&env, &issuer, stake);
         Ok(())
@@ -193,6 +231,8 @@ impl IssuerRegistryContract {
 
         record.stake = record.stake.saturating_add(additional_stake);
         env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         events::emit_stake_updated(&env, &issuer, record.stake);
         Ok(())
@@ -229,6 +269,8 @@ impl IssuerRegistryContract {
 
         record.stake -= amount;
         env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         if let Some(stake_token) = env
             .storage()
@@ -270,6 +312,8 @@ impl IssuerRegistryContract {
 
         record.stake -= amount;
         env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         if let Some(stake_token) = env
             .storage()
@@ -289,11 +333,11 @@ impl IssuerRegistryContract {
 
     /// Reactivate a suspended issuer.
     ///
-    /// The `issuer` address must authorise this call.  Only `Suspended`
-    /// issuers can be reactivated; `Active` issuers are a no-op error,
-    /// `Delisted` issuers cannot be reactivated.
+    /// Restricted to admin/governance — a suspended issuer cannot reinstate
+    /// itself. Only `Suspended` issuers can be reactivated; `Active` issuers
+    /// return an error, and `Delisted` issuers cannot be reactivated.
     pub fn reactivate_issuer(env: Env, issuer: Address) -> Result<(), Error> {
-        issuer.require_auth();
+        Self::require_admin(&env)?;
 
         let key = DataKey::Issuer(issuer.clone());
         let mut record: IssuerRecord = env
@@ -310,6 +354,8 @@ impl IssuerRegistryContract {
 
         record.status = IssuerStatus::Active;
         env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         events::emit_reactivated(&env, &issuer);
         Ok(())
@@ -337,6 +383,8 @@ impl IssuerRegistryContract {
 
         record.status = IssuerStatus::Suspended;
         env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         events::emit_suspended(&env, &issuer);
         Ok(())
@@ -361,6 +409,8 @@ impl IssuerRegistryContract {
 
         record.status = IssuerStatus::Delisted;
         env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         events::emit_delisted(&env, &issuer);
         Ok(())
@@ -407,8 +457,14 @@ impl IssuerRegistryContract {
 
     // ── Internal helpers ─────────────────────────────────────────────────
 
-    /// Require that the invoker is the contract admin.
+    /// Require that the invoker is the contract admin or configured governance council.
     fn require_admin(env: &Env) -> Result<(), Error> {
+        if let Some(gov) = env.storage().instance().get::<_, Governance>(&DataKey::Governance) {
+            for signer in gov.signers.iter() {
+                signer.require_auth();
+            }
+            return Ok(());
+        }
         let admin: Address = env
             .storage()
             .instance()
@@ -416,5 +472,19 @@ impl IssuerRegistryContract {
             .expect("contract not initialized");
         admin.require_auth();
         Ok(())
+    }
+
+    /// Extend instance storage TTL so contract configuration never archives.
+    fn extend_instance_ttl(env: &Env) {
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND_TO);
+    }
+
+    /// Extend persistent storage TTL for an issuer record.
+    fn extend_persistent_ttl(env: &Env, key: &DataKey) {
+        env.storage()
+            .persistent()
+            .extend_ttl(key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND_TO);
     }
 }

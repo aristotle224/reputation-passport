@@ -21,7 +21,7 @@ pub enum Error {
     /// Issuer has been delisted and cannot be reactivated through normal paths.
     IssuerDelisted = 104,
 
-    // ── Attestation errors (2xx) ─────────────────────────────────────────
+    // ── Attestation / schema errors (2xx) ────────────────────────────────
     /// Attestation record was not found for the given key.
     AttestationNotFound = 200,
     /// Rating value is outside the valid 0–500 range.
@@ -30,6 +30,10 @@ pub enum Error {
     InvalidWeight = 202,
     /// Attestation has already been revoked.
     AlreadyRevoked = 203,
+    /// Schema was not found for the given schema ID.
+    SchemaNotFound = 204,
+    /// Schema ID is already registered.
+    SchemaAlreadyExists = 205,
 
     // ── Profile errors (3xx) ─────────────────────────────────────────────
     /// Worker profile was not found.
@@ -42,4 +46,6 @@ pub enum Error {
     Unauthorized = 400,
     /// Caller does not own the profile being modified.
     NotProfileOwner = 401,
+    /// Invalid multisig governance configuration (e.g. empty signers or threshold out of bounds).
+    InvalidGovernance = 402,
 }

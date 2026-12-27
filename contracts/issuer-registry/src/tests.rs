@@ -409,4 +409,59 @@ mod tests {
         assert_eq!(token.balance(&issuer), 1_700);
         assert_eq!(token.balance(&contract_id), 0);
     }
+
+    #[test]
+    fn test_reactivate_requires_admin_auth() {
+        let (env, client, admin) = setup();
+        let issuer = soroban_sdk::Address::generate(&env);
+        client.register_issuer(&issuer, &MIN_STAKE);
+        client.suspend_issuer(&issuer);
+        client.reactivate_issuer(&issuer);
+
+        let auths = env.auths();
+        assert!(
+            auths.iter().any(|(addr, _)| addr == &admin),
+            "expected reactivate_issuer to require admin auth, not issuer self-auth"
+        );
+        assert!(
+            !auths.iter().any(|(addr, _)| addr == &issuer),
+            "suspended issuer must not be able to self-reactivate"
+        );
+    }
+
+    #[test]
+    fn test_governance_multisig_enforces_all_signers() {
+        let (env, client, _admin) = setup();
+        let signer_a = soroban_sdk::Address::generate(&env);
+        let signer_b = soroban_sdk::Address::generate(&env);
+        let signers = soroban_sdk::vec![&env, signer_a.clone(), signer_b.clone()];
+        let issuer = soroban_sdk::Address::generate(&env);
+
+        client.register_issuer(&issuer, &MIN_STAKE);
+        client.set_governance(&signers, &2);
+        let gov = client.get_governance().expect("governance set");
+        assert_eq!(gov.threshold, 2);
+        assert_eq!(gov.signers.len(), 2);
+
+        client.suspend_issuer(&issuer);
+        let auths = env.auths();
+        assert!(auths.iter().any(|(addr, _)| addr == &signer_a));
+        assert!(auths.iter().any(|(addr, _)| addr == &signer_b));
+    }
+
+    #[test]
+    fn test_invalid_governance_rejected() {
+        let (env, client, _admin) = setup();
+        let signer = soroban_sdk::Address::generate(&env);
+        let signers = soroban_sdk::vec![&env, signer];
+
+        assert_eq!(
+            client.try_set_governance(&signers, &0),
+            Err(Ok(Error::InvalidGovernance))
+        );
+        assert_eq!(
+            client.try_set_governance(&signers, &2),
+            Err(Ok(Error::InvalidGovernance))
+        );
+    }
 }

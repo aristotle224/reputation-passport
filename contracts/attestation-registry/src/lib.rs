@@ -37,7 +37,10 @@ This preserves full audit history per the append-only principle in README.md.
 
 mod events;
 
-use reputation_passport_shared::{Error, IssuerStatus, JobType};
+use reputation_passport_shared::{
+    Error, Governance, IssuerStatus, JobType, INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD,
+    PERSISTENT_TTL_EXTEND_TO, PERSISTENT_TTL_THRESHOLD,
+};
 use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env, IntoVal, Symbol, Val, Vec};
 
 #[cfg(test)]
@@ -72,6 +75,35 @@ pub struct Attestation {
     pub revoked: bool,
 }
 
+/// On-chain schema definition enabling protocol-agnostic typed attestations
+/// (e.g., anchor KYC/remittance repayment history, Soroban bounty completions,
+/// SCF grant milestones, or DeFi lending reliability signals).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Schema {
+    pub id: BytesN<32>,
+    pub creator: Address,
+    pub name: Symbol,
+    pub uri_hash: BytesN<32>,
+    pub revocable: bool,
+    pub created_at: u64,
+}
+
+/// Generic schema-typed attestation record keyed by `(subject, schema_id, issuer, nonce)`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SchemaAttestation {
+    pub schema_id: BytesN<32>,
+    pub issuer: Address,
+    pub subject: Address,
+    pub nonce: u64,
+    pub data_hash: BytesN<32>,
+    pub score: u32,
+    pub weight: u32,
+    pub timestamp: u64,
+    pub revoked: bool,
+}
+
 // ── Storage keys ─────────────────────────────────────────────────────────────
 
 #[contracttype]
@@ -79,6 +111,8 @@ pub struct Attestation {
 pub enum DataKey {
     /// Optional admin address for dispute resolution.
     Admin,
+    /// Optional multisig governance council overriding single-key Admin checks.
+    Governance,
     /// Address of the deployed issuer-registry contract.
     IssuerRegistry,
     /// Individual attestation, keyed by (subject, issuer, nonce).
@@ -88,6 +122,12 @@ pub enum DataKey {
     SubjectNonce(Address),
     /// Active dispute reason hash for (subject, issuer, nonce).
     Disputed(Address, Address, u64),
+    /// Registered schema definition, keyed by schema_id.
+    Schema(BytesN<32>),
+    /// Schema-typed attestation, keyed by (subject, schema_id, issuer, nonce).
+    SchemaAttestation(Address, BytesN<32>, Address, u64),
+    /// Per-subject write counter for schema attestations.
+    SubjectSchemaNonce(Address, BytesN<32>),
 }
 
 // ── Contract ─────────────────────────────────────────────────────────────────
@@ -114,6 +154,205 @@ impl AttestationRegistryContract {
     pub fn initialize_with_admin(env: Env, admin: Address, issuer_registry: Address) {
         Self::initialize(env.clone(), issuer_registry);
         env.storage().instance().set(&DataKey::Admin, &admin);
+        Self::extend_instance_ttl(&env);
+    }
+
+    /// Configure a multisig governance council for dispute resolution.
+    pub fn set_governance(env: Env, signers: Vec<Address>, threshold: u32) -> Result<(), Error> {
+        Self::require_admin(&env)?;
+        if signers.is_empty() || threshold == 0 || threshold > signers.len() {
+            return Err(Error::InvalidGovernance);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::Governance, &Governance { signers, threshold });
+        Self::extend_instance_ttl(&env);
+        Ok(())
+    }
+
+    /// Rotate the admin address (e.g. to a Stellar multisig / smart wallet).
+    pub fn set_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+        Self::require_admin(&env)?;
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        Self::extend_instance_ttl(&env);
+        Ok(())
+    }
+
+    // ── Schema registry operations ────────────────────────────────────────
+
+    /// Register a new schema for typed, protocol-agnostic attestations.
+    pub fn register_schema(
+        env: Env,
+        creator: Address,
+        schema_id: BytesN<32>,
+        name: Symbol,
+        uri_hash: BytesN<32>,
+        revocable: bool,
+    ) -> Result<(), Error> {
+        creator.require_auth();
+
+        let key = DataKey::Schema(schema_id.clone());
+        if env.storage().persistent().has(&key) {
+            return Err(Error::SchemaAlreadyExists);
+        }
+
+        let schema = Schema {
+            id: schema_id.clone(),
+            creator: creator.clone(),
+            name: name.clone(),
+            uri_hash,
+            revocable,
+            created_at: env.ledger().timestamp(),
+        };
+        env.storage().persistent().set(&key, &schema);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
+
+        events::emit_schema_registered(&env, &schema_id, &creator, &name, revocable);
+        Ok(())
+    }
+
+    /// Look up a registered schema by its ID.
+    pub fn get_schema(env: Env, schema_id: BytesN<32>) -> Result<Schema, Error> {
+        let key = DataKey::Schema(schema_id);
+        let schema: Schema = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::SchemaNotFound)?;
+        Self::extend_persistent_ttl(&env, &key);
+        Ok(schema)
+    }
+
+    /// Write a schema-typed attestation for a subject. Requires an Active issuer
+    /// and a registered `schema_id`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_schema_attestation(
+        env: Env,
+        schema_id: BytesN<32>,
+        issuer: Address,
+        subject: Address,
+        data_hash: BytesN<32>,
+        score: u32,
+        weight: u32,
+    ) -> Result<u64, Error> {
+        issuer.require_auth();
+
+        if score > 500 {
+            return Err(Error::InvalidRating);
+        }
+        if weight == 0 {
+            return Err(Error::InvalidWeight);
+        }
+
+        let schema_key = DataKey::Schema(schema_id.clone());
+        if !env.storage().persistent().has(&schema_key) {
+            return Err(Error::SchemaNotFound);
+        }
+        Self::extend_persistent_ttl(&env, &schema_key);
+
+        Self::require_active_issuer(&env, &issuer)?;
+
+        let nonce_key = DataKey::SubjectSchemaNonce(subject.clone(), schema_id.clone());
+        let nonce: u64 = env.storage().persistent().get(&nonce_key).unwrap_or(0);
+        env.storage().persistent().set(&nonce_key, &(nonce + 1));
+        Self::extend_persistent_ttl(&env, &nonce_key);
+
+        let attestation = SchemaAttestation {
+            schema_id: schema_id.clone(),
+            issuer: issuer.clone(),
+            subject: subject.clone(),
+            nonce,
+            data_hash: data_hash.clone(),
+            score,
+            weight,
+            timestamp: env.ledger().timestamp(),
+            revoked: false,
+        };
+
+        let key = DataKey::SchemaAttestation(
+            subject.clone(),
+            schema_id.clone(),
+            issuer.clone(),
+            nonce,
+        );
+        env.storage().persistent().set(&key, &attestation);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
+
+        events::emit_schema_written(
+            &env,
+            &schema_id,
+            &issuer,
+            &subject,
+            nonce,
+            &data_hash,
+            score,
+            weight,
+            attestation.timestamp,
+        );
+        Ok(nonce)
+    }
+
+    /// Revoke a schema-typed attestation (if its schema permits revocation).
+    pub fn revoke_schema_attestation(
+        env: Env,
+        schema_id: BytesN<32>,
+        issuer: Address,
+        subject: Address,
+        nonce: u64,
+    ) -> Result<(), Error> {
+        issuer.require_auth();
+
+        let schema_key = DataKey::Schema(schema_id.clone());
+        let schema: Schema = env
+            .storage()
+            .persistent()
+            .get(&schema_key)
+            .ok_or(Error::SchemaNotFound)?;
+        if !schema.revocable {
+            return Err(Error::Unauthorized);
+        }
+
+        let key = DataKey::SchemaAttestation(
+            subject.clone(),
+            schema_id.clone(),
+            issuer.clone(),
+            nonce,
+        );
+        let mut att: SchemaAttestation = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::AttestationNotFound)?;
+        if att.revoked {
+            return Err(Error::AlreadyRevoked);
+        }
+        att.revoked = true;
+        env.storage().persistent().set(&key, &att);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
+
+        events::emit_schema_revoked(&env, &schema_id, &issuer, &subject, nonce);
+        Ok(())
+    }
+
+    /// Return a schema-typed attestation by `(subject, schema_id, issuer, nonce)`.
+    pub fn get_schema_attestation(
+        env: Env,
+        subject: Address,
+        schema_id: BytesN<32>,
+        issuer: Address,
+        nonce: u64,
+    ) -> Result<SchemaAttestation, Error> {
+        let key = DataKey::SchemaAttestation(subject, schema_id, issuer, nonce);
+        let att: SchemaAttestation = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::AttestationNotFound)?;
+        Self::extend_persistent_ttl(&env, &key);
+        Ok(att)
     }
 
     // ── Write operations ──────────────────────────────────────────────────
@@ -165,6 +404,8 @@ impl AttestationRegistryContract {
 
         let key = DataKey::Attestation(subject.clone(), issuer.clone(), nonce);
         env.storage().persistent().set(&key, &attestation);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         events::emit_written(&env, &issuer, &subject, nonce, &job_type, rating, weight, attestation.timestamp);
         Ok(nonce)
@@ -196,6 +437,8 @@ impl AttestationRegistryContract {
 
         attestation.revoked = true;
         env.storage().persistent().set(&key, &attestation);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
 
         events::emit_revoked(&env, &issuer, &subject, nonce);
         Ok(())
@@ -222,10 +465,12 @@ impl AttestationRegistryContract {
             return Err(Error::AlreadyRevoked);
         }
 
-        env.storage().persistent().set(
-            &DataKey::Disputed(subject.clone(), issuer.clone(), nonce),
-            &reason_hash,
-        );
+        let dispute_key = DataKey::Disputed(subject.clone(), issuer.clone(), nonce);
+        env.storage()
+            .persistent()
+            .set(&dispute_key, &reason_hash);
+        Self::extend_persistent_ttl(&env, &dispute_key);
+        Self::extend_instance_ttl(&env);
         env.events().publish(
             (Symbol::new(&env, "attestation_disputed"), subject),
             (issuer, nonce),
@@ -233,8 +478,8 @@ impl AttestationRegistryContract {
         Ok(())
     }
 
-    /// Admin resolves an active dispute. If `uphold_attestation` is false, the
-    /// attestation is marked revoked.
+    /// Admin/governance resolves an active dispute. If `uphold_attestation` is
+    /// false, the attestation is marked revoked.
     pub fn resolve_dispute(
         env: Env,
         subject: Address,
@@ -242,12 +487,7 @@ impl AttestationRegistryContract {
         nonce: u64,
         uphold_attestation: bool,
     ) -> Result<(), Error> {
-        let admin: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Admin)
-            .ok_or(Error::Unauthorized)?;
-        admin.require_auth();
+        Self::require_admin(&env)?;
 
         let dispute_key = DataKey::Disputed(subject.clone(), issuer.clone(), nonce);
         if !env.storage().persistent().has(&dispute_key) {
@@ -264,8 +504,10 @@ impl AttestationRegistryContract {
                 .ok_or(Error::AttestationNotFound)?;
             attestation.revoked = true;
             env.storage().persistent().set(&key, &attestation);
+            Self::extend_persistent_ttl(&env, &key);
             events::emit_revoked(&env, &issuer, &subject, nonce);
         }
+        Self::extend_instance_ttl(&env);
 
         Ok(())
     }
@@ -341,6 +583,35 @@ impl AttestationRegistryContract {
         let key = DataKey::SubjectNonce(subject.clone());
         let current: u64 = env.storage().persistent().get(&key).unwrap_or(0);
         env.storage().persistent().set(&key, &(current + 1));
+        Self::extend_persistent_ttl(env, &key);
         current
+    }
+
+    fn require_admin(env: &Env) -> Result<(), Error> {
+        if let Some(gov) = env.storage().instance().get::<_, Governance>(&DataKey::Governance) {
+            for signer in gov.signers.iter() {
+                signer.require_auth();
+            }
+            return Ok(());
+        }
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(Error::Unauthorized)?;
+        admin.require_auth();
+        Ok(())
+    }
+
+    fn extend_instance_ttl(env: &Env) {
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND_TO);
+    }
+
+    fn extend_persistent_ttl(env: &Env, key: &DataKey) {
+        env.storage()
+            .persistent()
+            .extend_ttl(key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND_TO);
     }
 }

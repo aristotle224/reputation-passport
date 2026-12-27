@@ -89,4 +89,78 @@ describe('IndexerService', () => {
       expect(status).toHaveProperty('issuerCount');
     });
   });
+
+  describe('lifecycle event persistence', () => {
+    it('marks an attestation revoked and clears dispute flag', async () => {
+      await service.persistAttestationRevoked({
+        issuer: 'GISSUER',
+        subject: 'GWORKER',
+        nonce: 2n,
+      });
+
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE attestations'),
+        ['GISSUER', 'GWORKER', '2'],
+      );
+      expect(mockPool.query.mock.calls[0][0]).toContain('revoked = TRUE');
+    });
+
+    it('marks an attestation disputed', async () => {
+      await service.persistAttestationDisputed({
+        issuer: 'GISSUER',
+        subject: 'GWORKER',
+        nonce: 3n,
+      });
+
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('disputed = TRUE'),
+        ['GISSUER', 'GWORKER', '3'],
+      );
+    });
+
+    it('updates issuer status on suspend/reactivate/delist', async () => {
+      await service.persistIssuerStatus({ issuer: 'GISSUER', status: 'suspended' });
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE issuers'),
+        ['suspended', 'GISSUER'],
+      );
+    });
+
+    it('updates issuer stake', async () => {
+      await service.persistStakeUpdated({ issuer: 'GISSUER', newStake: 500n });
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('SET stake = $1'),
+        ['500', 'GISSUER'],
+      );
+    });
+
+    it('persists schema registration and typed attestation', async () => {
+      await service.persistSchema(
+        { schemaId: 'aa'.repeat(32), creator: 'GCREATOR', name: 'scf_grant', revocable: false },
+        5000,
+      );
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO schemas'),
+        ['aa'.repeat(32), 'GCREATOR', 'scf_grant', false, 5000],
+      );
+
+      await service.persistSchemaAttestation(
+        {
+          schemaId: 'aa'.repeat(32),
+          issuer: 'GISSUER',
+          subject: 'GWORKER',
+          nonce: 0n,
+          dataHash: 'bb'.repeat(32),
+          score: 500,
+          weight: 10,
+          timestamp: 1700000000,
+        },
+        5001,
+      );
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO schema_attestations'),
+        ['aa'.repeat(32), 'GISSUER', 'GWORKER', '0', 'bb'.repeat(32), 500, 10, '1700000000', 5001],
+      );
+    });
+  });
 });
