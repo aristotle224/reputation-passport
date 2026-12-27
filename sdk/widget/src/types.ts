@@ -26,6 +26,28 @@ export interface AttestationRecord {
   ledgerSequence: number;
 }
 
+export interface SchemaRecord {
+  schemaId: string;
+  creatorAddress: string;
+  name: string;
+  revocable: boolean;
+  ledgerSequence: number;
+  createdAt: string;
+}
+
+export interface SchemaAttestationRecord {
+  schemaId: string;
+  issuerAddress: string;
+  subjectAddress: string;
+  nonce: number;
+  dataHash: string;
+  score: number;
+  weight: number;
+  timestamp: number;
+  revoked: boolean;
+  ledgerSequence: number;
+}
+
 /**
  * Composite reputation score, always tagged with algorithmVersion so callers
  * can reproduce the score independently.  Mirrors ReputationScore in sdk/ts.
@@ -33,7 +55,9 @@ export interface AttestationRecord {
 export interface ReputationScore {
   score: number;
   breakdown: Partial<Record<string, number>>;
+  schemaBreakdown?: Partial<Record<string, number>>;
   attestationCount: number;
+  disputedCount?: number;
   algorithmVersion: string;
 }
 
@@ -45,7 +69,9 @@ export interface WorkerProfile {
   attestations: AttestationRecord[];
   score: number;
   breakdown: Partial<Record<string, number>>;
+  schemaBreakdown?: Partial<Record<string, number>>;
   attestationCount: number;
+  disputedCount?: number;
   algorithmVersion: string;
   proof: {
     description: string;

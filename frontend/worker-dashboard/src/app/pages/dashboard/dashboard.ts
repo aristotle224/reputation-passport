@@ -50,7 +50,7 @@ export class DashboardComponent {
         score: 0,
         breakdown: {},
         attestationCount: 0,
-        algorithmVersion: 'v1',
+        algorithmVersion: 'v2',
         proof: { description: '', attestationKeys: [] },
       };
       this.state = 'loaded';

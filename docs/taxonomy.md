@@ -49,7 +49,7 @@ so consumers can interpret the rating correctly.
 
 A "5-star rating" on a delivery platform is not the same signal as a "95%
 completion rate" on a freelance platform. The current scoring engine
-(`docs/scoring-spec.md` v1) treats all ratings on the same 0–500 scale without
+(`docs/scoring-spec.md` v2) treats all ratings on the same 0–500 scale without
 any cross-platform semantic normalization.
 
 This means cross-category or cross-issuer aggregated scores should be

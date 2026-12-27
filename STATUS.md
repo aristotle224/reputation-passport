@@ -51,7 +51,7 @@ It is the evidence for the sprint's ~85% completion estimate. Be honest, not opt
 | Embeddable widget npm publish | `esbuild` build step produces `dist/widget.js`; install deps with `npm install` in `frontend/embeddable-widget/` before building. |
 | Worker-level Sybil resistance | Implemented via `set_uniqueness_verifier` / `verify_uniqueness` / `is_sybil_verified` in `profile-registry`. |
 | Cross-platform rating semantics | `docs/taxonomy.md` defines the vocabulary; semantic normalization is an open decision. |
-| Issuer trust weighting | All issuers carry equal scoring weight in v1. Future scoring versions may weight by issuer seniority/stake. |
+| Issuer trust weighting | Implemented in scoring engine v2 (`delisted` → 0, `suspended` → 0.25, `active` → stake-scaled 1–3x). |
 | Dispute resolution | Implemented on-chain (`dispute_attestation`, `resolve_dispute`), in backend (`POST /api/v1/issuer/dispute`), and in `issuer-console`. |
 | Mainnet deployment | Not attempted. Contracts require a third-party security audit before mainnet. |
 

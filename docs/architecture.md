@@ -22,7 +22,7 @@ the actual system as built across the 7-day sprint.
                      │  (Node 20 + TypeScript)  │
                      │                          │
                      │  Indexer  → Postgres     │
-                     │  Scoring Engine (v1)     │
+                     │  Scoring Engine (v2)     │
                      │  Issuer API (auth)       │
                      │  Verification API        │
                      │  Fee-sponsorship service │
@@ -101,7 +101,7 @@ NestJS monolith (single deployable). Modules:
 | Module | Path | Responsibility |
 |---|---|---|
 | `IndexerModule` | `src/indexer/` | Polls Soroban RPC `getEvents`, persists to Postgres |
-| `ScoringModule` | `src/scoring/` | Versioned scoring algorithm (v1) |
+| `ScoringModule` | `src/scoring/` | Versioned scoring algorithm (v2: trust-weighted, schema-aware) |
 | `IssuerApiModule` | `src/issuer-api/` | Authenticated write endpoints |
 | `VerificationApiModule` | `src/verification-api/` | Public read + proof endpoints |
 | `SponsorshipModule` | `src/sponsorship/` | Fee-bump transaction wrapping |
@@ -115,6 +115,9 @@ All routes are prefixed `/api/v1/` (set in `main.ts`).
 - `GET /verification/profile/:address` — score + attestations + proof
 - `GET /verification/attestations/:address` — raw attestation list
 - `GET /verification/verify/:address/:issuer/:nonce` — single attestation check
+- `GET /verification/schemas` — registered attestation schemas
+- `GET /verification/schemas/:schemaId` — single schema lookup
+- `GET /verification/schema-attestations/:address?schemaId=...` — schema-typed attestations for a subject
 
 **Issuer API (authenticated via `x-api-key` header):**
 - `POST /issuer/attest` — build attestation tx; returns unsigned XDR by default

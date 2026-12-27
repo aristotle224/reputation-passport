@@ -33,7 +33,7 @@ issuer address itself.
 |--------------------------|------------------------------|-----------------------------|
 | `["issuer_registered"]`  | `{ issuer, stake }`          | New issuer registers        |
 | `["issuer_suspended"]`   | `{ issuer }`                 | Admin suspends issuer       |
-| `["issuer_reactivated"]` | `{ issuer }`                 | Issuer reactivates itself   |
+| `["issuer_reactivated"]` | `{ issuer }`                 | Admin/governance reactivates issuer |
 | `["issuer_delisted"]`    | `{ issuer }`                 | Admin delists issuer        |
 | `["stake_updated"]`      | `{ issuer, new_stake }`      | Issuer adds more stake      |
 */

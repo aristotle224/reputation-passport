@@ -391,7 +391,7 @@ export class ReputationClient {
 
   private async _getProfileFromChain(workerAddress: string): Promise<ReputationScore> {
     if (!this.contractIds.attestationRegistry) {
-      return { score: 0, breakdown: {}, attestationCount: 0, algorithmVersion: 'v1-local' };
+      return { score: 0, breakdown: {}, attestationCount: 0, algorithmVersion: 'v2-local' };
     }
 
     const sourceKey = this.config.issuerKey
@@ -415,10 +415,10 @@ export class ReputationClient {
         score: 0,
         breakdown: {},
         attestationCount,
-        algorithmVersion: 'v1-local-stub',
+        algorithmVersion: 'v2-local-stub',
       };
     } catch {
-      return { score: 0, breakdown: {}, attestationCount: 0, algorithmVersion: 'v1-local-stub' };
+      return { score: 0, breakdown: {}, attestationCount: 0, algorithmVersion: 'v2-local-stub' };
     }
   }
 }

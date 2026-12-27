@@ -37,7 +37,7 @@ pub struct IssuerSuspended {
 
 // ── IssuerReactivated ─────────────────────────────────────────────────────────
 
-/// Emitted when a suspended issuer reactivates itself.
+/// Emitted when admin/governance reactivates a suspended issuer.
 #[contractevent(topics = ["issuer_reactivated"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IssuerReactivated {

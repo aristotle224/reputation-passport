@@ -13,7 +13,14 @@
  * > badges. No wallet or signing required.
  */
 
-import type { AttestationRecord, ReputationScore, WidgetClientConfig, WorkerProfile } from './types';
+import type {
+  AttestationRecord,
+  ReputationScore,
+  SchemaAttestationRecord,
+  SchemaRecord,
+  WidgetClientConfig,
+  WorkerProfile,
+} from './types';
 
 export class WidgetClient {
   private readonly backendUrl: string;
@@ -47,7 +54,9 @@ export class WidgetClient {
     return {
       score: profile.score,
       breakdown: profile.breakdown,
+      schemaBreakdown: profile.schemaBreakdown,
       attestationCount: profile.attestationCount,
+      disputedCount: profile.disputedCount,
       algorithmVersion: profile.algorithmVersion,
     };
   }
@@ -78,6 +87,30 @@ export class WidgetClient {
     const url = `${this.backendUrl}/api/v1/verification/verify/${encodeURIComponent(workerAddress)}/${encodeURIComponent(issuerAddress)}/${nonce}`;
     const response = await this._fetch(url);
     return response as { found: boolean; attestation: AttestationRecord | null; onChainVerificationNote: string };
+  }
+
+  /** Fetch all registered attestation schemas. */
+  async getSchemas(): Promise<SchemaRecord[]> {
+    const url = `${this.backendUrl}/api/v1/verification/schemas`;
+    const response = (await this._fetch(url)) as { schemas: SchemaRecord[] };
+    return response.schemas ?? [];
+  }
+
+  /** Fetch a single schema by ID. */
+  async getSchema(schemaId: string): Promise<SchemaRecord> {
+    const url = `${this.backendUrl}/api/v1/verification/schemas/${encodeURIComponent(schemaId)}`;
+    return (await this._fetch(url)) as SchemaRecord;
+  }
+
+  /** Fetch schema-typed attestations for a subject, optionally filtered by schemaId. */
+  async getSchemaAttestations(
+    workerAddress: string,
+    schemaId?: string,
+  ): Promise<SchemaAttestationRecord[]> {
+    const query = schemaId ? `?schemaId=${encodeURIComponent(schemaId)}` : '';
+    const url = `${this.backendUrl}/api/v1/verification/schema-attestations/${encodeURIComponent(workerAddress)}${query}`;
+    const response = (await this._fetch(url)) as { attestations: SchemaAttestationRecord[] };
+    return response.attestations ?? [];
   }
 
   // ── Internal ───────────────────────────────────────────────────────────────
