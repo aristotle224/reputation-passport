@@ -94,4 +94,47 @@ describe('VerificationApiService', () => {
       expect(result.attestation).toBeNull();
     });
   });
+
+  describe('schema endpoints', () => {
+    it('lists registered schemas', async () => {
+      mockPool.query.mockResolvedValueOnce({
+        rows: [
+          {
+            schema_id: 'aa'.repeat(32),
+            creator_address: 'GCREATOR',
+            name: 'anchor_repay',
+            revocable: true,
+            ledger_sequence: 500,
+            created_at: '2026-12-28T00:00:00Z',
+          },
+        ],
+      });
+      const schemas = await service.getSchemas();
+      expect(schemas).toHaveLength(1);
+      expect(schemas[0].name).toBe('anchor_repay');
+    });
+
+    it('filters schema attestations by schemaId', async () => {
+      mockPool.query.mockResolvedValueOnce({
+        rows: [
+          {
+            schema_id: 'aa'.repeat(32),
+            issuer_address: 'GISSUER',
+            subject_address: 'GWORKER',
+            nonce: '0',
+            data_hash: 'bb'.repeat(32),
+            score: 495,
+            weight: 3,
+            timestamp: '1700000000',
+            revoked: false,
+            ledger_sequence: 501,
+          },
+        ],
+      });
+      const results = await service.getSchemaAttestations('GWORKER', 'aa'.repeat(32));
+      expect(results).toHaveLength(1);
+      expect(results[0].score).toBe(495);
+      expect(mockPool.query.mock.calls[0][1]).toEqual(['GWORKER', 'aa'.repeat(32)]);
+    });
+  });
 });

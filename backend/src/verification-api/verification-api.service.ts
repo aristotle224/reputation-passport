@@ -119,4 +119,73 @@ export class VerificationApiService {
         'attestation-registry contract ID from contracts/.testnet-contract-ids.',
     };
   }
+
+  /** List all registered attestation schemas. */
+  async getSchemas() {
+    const { rows } = await this.pool.query(
+      `SELECT schema_id, creator_address, name, revocable, ledger_sequence, created_at
+         FROM schemas
+        ORDER BY ledger_sequence DESC`,
+    );
+    return rows.map((r) => ({
+      schemaId: r.schema_id,
+      creatorAddress: r.creator_address,
+      name: r.name,
+      revocable: r.revocable,
+      ledgerSequence: r.ledger_sequence,
+      createdAt: r.created_at,
+    }));
+  }
+
+  /** Look up a single registered schema by ID. */
+  async getSchema(schemaId: string) {
+    const { rows } = await this.pool.query(
+      `SELECT schema_id, creator_address, name, revocable, ledger_sequence, created_at
+         FROM schemas
+        WHERE schema_id = $1`,
+      [schemaId],
+    );
+    if (rows.length === 0) {
+      throw new NotFoundException(`Schema ${schemaId} not found`);
+    }
+    const r = rows[0];
+    return {
+      schemaId: r.schema_id,
+      creatorAddress: r.creator_address,
+      name: r.name,
+      revocable: r.revocable,
+      ledgerSequence: r.ledger_sequence,
+      createdAt: r.created_at,
+    };
+  }
+
+  /** Return schema-typed attestations for a subject, optionally filtered by schemaId. */
+  async getSchemaAttestations(subjectAddress: string, schemaId?: string) {
+    const params: unknown[] = [subjectAddress];
+    let where = 'WHERE subject_address = $1';
+    if (schemaId) {
+      params.push(schemaId);
+      where += ' AND schema_id = $2';
+    }
+    const { rows } = await this.pool.query(
+      `SELECT schema_id, issuer_address, subject_address, nonce, data_hash,
+              score, weight, timestamp, revoked, ledger_sequence
+         FROM schema_attestations
+         ${where}
+        ORDER BY timestamp DESC`,
+      params,
+    );
+    return rows.map((r) => ({
+      schemaId: r.schema_id,
+      issuerAddress: r.issuer_address,
+      subjectAddress: r.subject_address,
+      nonce: Number(r.nonce),
+      dataHash: r.data_hash,
+      score: r.score,
+      weight: r.weight,
+      timestamp: Number(r.timestamp),
+      revoked: r.revoked,
+      ledgerSequence: r.ledger_sequence,
+    }));
+  }
 }

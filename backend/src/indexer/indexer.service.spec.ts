@@ -162,5 +162,21 @@ describe('IndexerService', () => {
         ['aa'.repeat(32), 'GISSUER', 'GWORKER', '0', 'bb'.repeat(32), 500, 10, '1700000000', 5001],
       );
     });
+
+    it('migrates worker, legacy, and schema attestations on key_rotated', async () => {
+      await service.persistKeyRotated({ oldKey: 'GOLD', newKey: 'GNEW' });
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE workers SET address = $1'),
+        ['GNEW', 'GOLD'],
+      );
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE attestations SET subject_address = $1'),
+        ['GNEW', 'GOLD'],
+      );
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE schema_attestations SET subject_address = $1'),
+        ['GNEW', 'GOLD'],
+      );
+    });
   });
 });

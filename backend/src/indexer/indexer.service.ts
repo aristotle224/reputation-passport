@@ -70,6 +70,11 @@ export interface SchemaAttestationRevokedEvent {
   nonce: bigint;
 }
 
+export interface KeyRotatedEvent {
+  oldKey: string;
+  newKey: string;
+}
+
 @Injectable()
 export class IndexerService implements OnApplicationBootstrap {
   private readonly logger = new Logger(IndexerService.name);
@@ -78,6 +83,7 @@ export class IndexerService implements OnApplicationBootstrap {
   private readonly attestationRegistryId =
     process.env.ATTESTATION_REGISTRY_ID ?? '';
   private readonly issuerRegistryId = process.env.ISSUER_REGISTRY_ID ?? '';
+  private readonly profileRegistryId = process.env.PROFILE_REGISTRY_ID ?? '';
   private server: SorobanRpc.Server;
   private lastIndexedLedger = 0;
   private polling = false;
@@ -116,6 +122,7 @@ export class IndexerService implements OnApplicationBootstrap {
     const contractIds: string[] = [];
     if (this.attestationRegistryId) contractIds.push(this.attestationRegistryId);
     if (this.issuerRegistryId) contractIds.push(this.issuerRegistryId);
+    if (this.profileRegistryId) contractIds.push(this.profileRegistryId);
     if (contractIds.length === 0) return;
 
     const filters = contractIds.map((id) => ({ contractId: id, type: 'contract' as const }));
@@ -154,6 +161,8 @@ export class IndexerService implements OnApplicationBootstrap {
         await this.persistSchemaAttestation(parsed.data as SchemaAttestationWrittenEvent, ledger);
       } else if (parsed?.type === 'schema_att_revoked') {
         await this.persistSchemaAttestationRevoked(parsed.data as SchemaAttestationRevokedEvent);
+      } else if (parsed?.type === 'key_rotated') {
+        await this.persistKeyRotated(parsed.data as KeyRotatedEvent);
       }
     }
 
@@ -202,6 +211,9 @@ export class IndexerService implements OnApplicationBootstrap {
       }
       if (firstTopic === 'schema_att_revoked') {
         return { type: 'schema_att_revoked', data: this.parseSchemaAttestationRevoked(topics, event) };
+      }
+      if (firstTopic === 'key_rotated') {
+        return { type: 'key_rotated', data: this.parseKeyRotated(topics, event) };
       }
       return null;
     } catch {
@@ -404,6 +416,24 @@ export class IndexerService implements OnApplicationBootstrap {
     }
   }
 
+  private parseKeyRotated(
+    topics: xdr.ScVal[],
+    event: SorobanRpc.Api.RawEventResponse,
+  ): KeyRotatedEvent | null {
+    try {
+      const oldKey = this.scValToAddress(topics[1]);
+      if (!oldKey) return null;
+      const map = xdr.ScVal.fromXDR(event.value, 'base64').map();
+      if (!map) return null;
+      const newKey = this.scValToAddress(
+        map.find((e) => e.key().sym()?.toString() === 'new_key')?.val(),
+      );
+      return newKey ? { oldKey, newKey } : null;
+    } catch {
+      return null;
+    }
+  }
+
   // ── Persistence ──────────────────────────────────────────────────────────
 
   async persistAttestation(
@@ -519,6 +549,21 @@ export class IndexerService implements OnApplicationBootstrap {
           AND subject_address = $3
           AND nonce = $4`,
       [event.schemaId, event.issuer, event.subject, event.nonce.toString()],
+    );
+  }
+
+  async persistKeyRotated(event: KeyRotatedEvent): Promise<void> {
+    await this.pool.query(
+      `UPDATE workers SET address = $1, updated_at = NOW() WHERE address = $2`,
+      [event.newKey, event.oldKey],
+    );
+    await this.pool.query(
+      `UPDATE attestations SET subject_address = $1 WHERE subject_address = $2`,
+      [event.newKey, event.oldKey],
+    );
+    await this.pool.query(
+      `UPDATE schema_attestations SET subject_address = $1 WHERE subject_address = $2`,
+      [event.newKey, event.oldKey],
     );
   }
 

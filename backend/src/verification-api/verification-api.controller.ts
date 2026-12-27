@@ -1,4 +1,4 @@
-import { Controller, Get, Param, HttpException, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Param, Query, HttpException, HttpStatus } from '@nestjs/common';
 import { VerificationApiService } from './verification-api.service';
 
 @Controller('verification')
@@ -52,6 +52,39 @@ export class VerificationApiController {
         issuer,
         parseInt(nonce, 10),
       );
+    } catch (err) {
+      throw new HttpException((err as Error).message, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /** GET /api/v1/verification/schemas */
+  @Get('schemas')
+  async getSchemas() {
+    try {
+      return { schemas: await this.verificationApiService.getSchemas() };
+    } catch (err) {
+      throw new HttpException((err as Error).message, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /** GET /api/v1/verification/schemas/:schemaId */
+  @Get('schemas/:schemaId')
+  async getSchema(@Param('schemaId') schemaId: string) {
+    return this.verificationApiService.getSchema(schemaId);
+  }
+
+  /** GET /api/v1/verification/schema-attestations/:address?schemaId=... */
+  @Get('schema-attestations/:address')
+  async getSchemaAttestations(
+    @Param('address') address: string,
+    @Query('schemaId') schemaId?: string,
+  ) {
+    try {
+      const attestations = await this.verificationApiService.getSchemaAttestations(
+        address,
+        schemaId,
+      );
+      return { attestations };
     } catch (err) {
       throw new HttpException((err as Error).message, HttpStatus.INTERNAL_SERVER_ERROR);
     }
