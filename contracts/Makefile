@@ -17,7 +17,7 @@
 
 CARGO        := cargo
 SOROBAN      := soroban
-WASM_TARGET  := wasm32-unknown-unknown
+WASM_TARGET  := wasm32v1-none
 RELEASE_DIR  := target/$(WASM_TARGET)/release
 
 # Packages that produce deployable WASM binaries.
@@ -37,8 +37,7 @@ build:
 	$(CARGO) build \
 		--target $(WASM_TARGET) \
 		--release \
-		$(addprefix --package ,$(CONTRACTS)) \
-		--profile release
+		$(addprefix --package ,$(CONTRACTS))
 	@echo ""
 	@echo "Built WASM artefacts:"
 	@for c in $(CONTRACTS); do \

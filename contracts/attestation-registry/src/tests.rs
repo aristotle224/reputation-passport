@@ -386,3 +386,42 @@ fn non_revocable_schema_blocks_revocation() {
     let res = ar.try_revoke_schema_attestation(&schema_id, &issuer, &worker, &nonce);
     assert_eq!(res.unwrap_err().unwrap(), Error::Unauthorized);
 }
+
+#[test]
+fn resolve_dispute_with_k_of_n_quorum() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let s3 = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let worker = Address::generate(&env);
+
+    let ir_id = env.register(IssuerRegistryContract, ());
+    let ir = IssuerRegistryContractClient::new(&env, &ir_id);
+    ir.initialize(&admin, &100_i128);
+    ir.register_issuer(&issuer, &200_i128);
+
+    let ar_id = env.register(AttestationRegistryContract, ());
+    let ar = AttestationRegistryContractClient::new(&env, &ar_id);
+    ar.initialize_with_admin(&admin, &ir_id);
+    ar.set_governance(&soroban_sdk::vec![&env, s1.clone(), s2.clone(), s3], &2);
+
+    let nonce = ar.write_attestation(&issuer, &worker, &JobType::Delivery, &150, &1, &evidence_hash(&env));
+    ar.dispute_attestation(&worker, &issuer, &nonce, &evidence_hash(&env));
+
+    let action_id = BytesN::from_array(&env, &[0x55u8; 32]);
+    assert_eq!(ar.approve_action(&s1, &action_id), 1);
+    assert_eq!(
+        ar.try_resolve_dispute_with_quorum(&worker, &issuer, &nonce, &false, &action_id),
+        Err(Ok(Error::Unauthorized))
+    );
+
+    assert_eq!(ar.approve_action(&s2, &action_id), 2);
+    ar.resolve_dispute_with_quorum(&worker, &issuer, &nonce, &false, &action_id);
+    assert!(!ar.is_disputed(&worker, &issuer, &nonce));
+    assert!(ar.get_attestation(&worker, &issuer, &nonce).revoked);
+    assert_eq!(ar.get_approval_count(&action_id), 0);
+}

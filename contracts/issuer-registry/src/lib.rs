@@ -47,7 +47,7 @@ use reputation_passport_shared::{
     Error, Governance, IssuerStatus, INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD,
     PERSISTENT_TTL_EXTEND_TO, PERSISTENT_TTL_THRESHOLD,
 };
-use soroban_sdk::{contract, contractimpl, contracttype, token::TokenClient, Address, Env, Vec};
+use soroban_sdk::{contract, contractimpl, contracttype, token::TokenClient, Address, BytesN, Env, Vec};
 
 pub use storage::IssuerRecord;
 
@@ -68,6 +68,8 @@ pub enum DataKey {
     StakeToken,
     /// Optional multisig governance council overriding single-key Admin checks.
     Governance,
+    /// Distinct council signer approvals collected for a k-of-n action ID.
+    ActionApprovals(BytesN<32>),
 }
 
 // ── Contract ────────────────────────────────────────────────────────────────
@@ -139,6 +141,89 @@ impl IssuerRegistryContract {
     pub fn get_governance(env: Env) -> Option<Governance> {
         Self::extend_instance_ttl(&env);
         env.storage().instance().get(&DataKey::Governance)
+    }
+
+    /// Record a governance signer's approval for an `action_id` (enables true
+    /// `k`-of-`n` multisig when `threshold < signers.len()`).
+    pub fn approve_action(env: Env, signer: Address, action_id: BytesN<32>) -> Result<u32, Error> {
+        signer.require_auth();
+        let gov: Governance = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .ok_or(Error::InvalidGovernance)?;
+        if !gov.signers.contains(&signer) {
+            return Err(Error::Unauthorized);
+        }
+
+        let key = DataKey::ActionApprovals(action_id);
+        let mut approvals: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(&env));
+        if !approvals.contains(&signer) {
+            approvals.push_back(signer);
+            env.storage().persistent().set(&key, &approvals);
+            Self::extend_persistent_ttl(&env, &key);
+        }
+        Self::extend_instance_ttl(&env);
+        Ok(approvals.len())
+    }
+
+    /// Return the number of distinct council approvals recorded for `action_id`.
+    pub fn get_approval_count(env: Env, action_id: BytesN<32>) -> u32 {
+        env.storage()
+            .persistent()
+            .get::<_, Vec<Address>>(&DataKey::ActionApprovals(action_id))
+            .map(|v| v.len())
+            .unwrap_or(0)
+    }
+
+    /// Suspend an issuer once `action_id` has reached the `k`-of-`n` threshold.
+    pub fn suspend_issuer_with_quorum(
+        env: Env,
+        issuer: Address,
+        action_id: BytesN<32>,
+    ) -> Result<(), Error> {
+        Self::consume_quorum(&env, &action_id)?;
+        Self::set_issuer_status(&env, &issuer, IssuerStatus::Suspended, true)
+    }
+
+    /// Reactivate a suspended issuer once `action_id` has reached the `k`-of-`n` threshold.
+    pub fn reactivate_issuer_with_quorum(
+        env: Env,
+        issuer: Address,
+        action_id: BytesN<32>,
+    ) -> Result<(), Error> {
+        Self::consume_quorum(&env, &action_id)?;
+        let key = DataKey::Issuer(issuer.clone());
+        let mut record: IssuerRecord = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::IssuerNotFound)?;
+        match record.status {
+            IssuerStatus::Active => return Err(Error::IssuerNotFound),
+            IssuerStatus::Delisted => return Err(Error::IssuerDelisted),
+            IssuerStatus::Suspended => {}
+        }
+        record.status = IssuerStatus::Active;
+        env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(&env, &key);
+        Self::extend_instance_ttl(&env);
+        events::emit_reactivated(&env, &issuer);
+        Ok(())
+    }
+
+    /// Permanently delist an issuer once `action_id` has reached the `k`-of-`n` threshold.
+    pub fn delist_issuer_with_quorum(
+        env: Env,
+        issuer: Address,
+        action_id: BytesN<32>,
+    ) -> Result<(), Error> {
+        Self::consume_quorum(&env, &action_id)?;
+        Self::set_issuer_status(&env, &issuer, IssuerStatus::Delisted, false)
     }
 
     // ── Issuer write operations ──────────────────────────────────────────
@@ -486,5 +571,52 @@ impl IssuerRegistryContract {
         env.storage()
             .persistent()
             .extend_ttl(key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND_TO);
+    }
+
+    /// Verify and consume a `k`-of-`n` governance quorum for `action_id`.
+    fn consume_quorum(env: &Env, action_id: &BytesN<32>) -> Result<(), Error> {
+        let gov: Governance = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .ok_or(Error::InvalidGovernance)?;
+        let key = DataKey::ActionApprovals(action_id.clone());
+        let approvals: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(env));
+        if approvals.len() < gov.threshold {
+            return Err(Error::Unauthorized);
+        }
+        env.storage().persistent().remove(&key);
+        Ok(())
+    }
+
+    fn set_issuer_status(
+        env: &Env,
+        issuer: &Address,
+        status: IssuerStatus,
+        reject_delisted: bool,
+    ) -> Result<(), Error> {
+        let key = DataKey::Issuer(issuer.clone());
+        let mut record: IssuerRecord = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::IssuerNotFound)?;
+        if reject_delisted && record.status == IssuerStatus::Delisted {
+            return Err(Error::IssuerDelisted);
+        }
+        record.status = status.clone();
+        env.storage().persistent().set(&key, &record);
+        Self::extend_persistent_ttl(env, &key);
+        Self::extend_instance_ttl(env);
+        match status {
+            IssuerStatus::Suspended => events::emit_suspended(env, issuer),
+            IssuerStatus::Delisted => events::emit_delisted(env, issuer),
+            IssuerStatus::Active => events::emit_reactivated(env, issuer),
+        }
+        Ok(())
     }
 }

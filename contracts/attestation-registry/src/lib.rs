@@ -128,6 +128,8 @@ pub enum DataKey {
     SchemaAttestation(Address, BytesN<32>, Address, u64),
     /// Per-subject write counter for schema attestations.
     SubjectSchemaNonce(Address, BytesN<32>),
+    /// Distinct council signer approvals collected for a k-of-n action ID.
+    ActionApprovals(BytesN<32>),
 }
 
 // ── Contract ─────────────────────────────────────────────────────────────────
@@ -174,6 +176,88 @@ impl AttestationRegistryContract {
     pub fn set_admin(env: Env, new_admin: Address) -> Result<(), Error> {
         Self::require_admin(&env)?;
         env.storage().instance().set(&DataKey::Admin, &new_admin);
+        Self::extend_instance_ttl(&env);
+        Ok(())
+    }
+
+    /// Record a governance signer's approval for a `k`-of-`n` dispute action.
+    pub fn approve_action(env: Env, signer: Address, action_id: BytesN<32>) -> Result<u32, Error> {
+        signer.require_auth();
+        let gov: Governance = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .ok_or(Error::InvalidGovernance)?;
+        if !gov.signers.contains(&signer) {
+            return Err(Error::Unauthorized);
+        }
+        let key = DataKey::ActionApprovals(action_id);
+        let mut approvals: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(&env));
+        if !approvals.contains(&signer) {
+            approvals.push_back(signer);
+            env.storage().persistent().set(&key, &approvals);
+            Self::extend_persistent_ttl(&env, &key);
+        }
+        Self::extend_instance_ttl(&env);
+        Ok(approvals.len())
+    }
+
+    /// Return the number of approvals recorded for `action_id`.
+    pub fn get_approval_count(env: Env, action_id: BytesN<32>) -> u32 {
+        env.storage()
+            .persistent()
+            .get::<_, Vec<Address>>(&DataKey::ActionApprovals(action_id))
+            .map(|v| v.len())
+            .unwrap_or(0)
+    }
+
+    /// Resolve a dispute once `action_id` has reached the `k`-of-`n` threshold.
+    pub fn resolve_dispute_with_quorum(
+        env: Env,
+        subject: Address,
+        issuer: Address,
+        nonce: u64,
+        uphold_attestation: bool,
+        action_id: BytesN<32>,
+    ) -> Result<(), Error> {
+        let gov: Governance = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .ok_or(Error::InvalidGovernance)?;
+        let approval_key = DataKey::ActionApprovals(action_id);
+        let approvals: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&approval_key)
+            .unwrap_or_else(|| Vec::new(&env));
+        if approvals.len() < gov.threshold {
+            return Err(Error::Unauthorized);
+        }
+        env.storage().persistent().remove(&approval_key);
+
+        let dispute_key = DataKey::Disputed(subject.clone(), issuer.clone(), nonce);
+        if !env.storage().persistent().has(&dispute_key) {
+            return Err(Error::AttestationNotFound);
+        }
+        env.storage().persistent().remove(&dispute_key);
+
+        if !uphold_attestation {
+            let key = DataKey::Attestation(subject.clone(), issuer.clone(), nonce);
+            let mut attestation: Attestation = env
+                .storage()
+                .persistent()
+                .get(&key)
+                .ok_or(Error::AttestationNotFound)?;
+            attestation.revoked = true;
+            env.storage().persistent().set(&key, &attestation);
+            Self::extend_persistent_ttl(&env, &key);
+            events::emit_revoked(&env, &issuer, &subject, nonce);
+        }
         Self::extend_instance_ttl(&env);
         Ok(())
     }

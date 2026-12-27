@@ -464,4 +464,47 @@ mod tests {
             Err(Ok(Error::InvalidGovernance))
         );
     }
+
+    #[test]
+    fn test_k_of_n_multisig_quorum_executes_and_consumes_approvals() {
+        let (env, client, _admin) = setup();
+        let s1 = soroban_sdk::Address::generate(&env);
+        let s2 = soroban_sdk::Address::generate(&env);
+        let s3 = soroban_sdk::Address::generate(&env);
+        let outsider = soroban_sdk::Address::generate(&env);
+        let signers = soroban_sdk::vec![&env, s1.clone(), s2.clone(), s3];
+        let issuer = soroban_sdk::Address::generate(&env);
+        let action_id = soroban_sdk::BytesN::from_array(&env, &[0x77u8; 32]);
+
+        client.register_issuer(&issuer, &MIN_STAKE);
+        client.set_governance(&signers, &2);
+
+        // Outsider cannot approve.
+        assert_eq!(
+            client.try_approve_action(&outsider, &action_id),
+            Err(Ok(Error::Unauthorized))
+        );
+
+        // 1 of 2 is not enough.
+        assert_eq!(client.approve_action(&s1, &action_id), 1);
+        assert_eq!(
+            client.try_suspend_issuer_with_quorum(&issuer, &action_id),
+            Err(Ok(Error::Unauthorized))
+        );
+
+        // Duplicate approval from s1 does not inflate count.
+        assert_eq!(client.approve_action(&s1, &action_id), 1);
+
+        // 2 of 3 reaches quorum and executes.
+        assert_eq!(client.approve_action(&s2, &action_id), 2);
+        client.suspend_issuer_with_quorum(&issuer, &action_id);
+        assert_eq!(client.get_issuer_status(&issuer), IssuerStatus::Suspended);
+
+        // Replay is blocked because approvals were consumed.
+        assert_eq!(client.get_approval_count(&action_id), 0);
+        assert_eq!(
+            client.try_delist_issuer_with_quorum(&issuer, &action_id),
+            Err(Ok(Error::Unauthorized))
+        );
+    }
 }
