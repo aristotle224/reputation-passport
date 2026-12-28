@@ -165,11 +165,11 @@ Attestations are stored keyed by `(subject, issuer, nonce)` and never mutated in
 
 ## Contracts
 
-Three focused contracts instead of one monolith:
+Three focused contracts instead of one monolith (deployed on **Stellar Testnet**):
 
-- **`issuer-registry`** — allowlist of platforms permitted to write attestations, tracks stake/bond and status (`active` / `suspended` / `delisted`). This is the primary Sybil/spam defense on the issuer side.
-- **`attestation-registry`** — the append-only write/read logic. Deliberately "dumb": no scoring, minimal validation, emits an event on every write so the indexer never has to full-scan state.
-- **`profile-registry`** — maps a worker's canonical identity to their Stellar address, supports key rotation, stores the metadata hash.
+- **`issuer-registry`** (`CDFDN3ZXU7EYYG3JWTJUBYO4VOK2D57TFI3IG5PQTYYOJD36ZZ5NTUMK`) — allowlist of platforms permitted to write attestations, tracks SEP-41 token stake locking/slashing/withdrawal, status (`active` / `suspended` / `delisted`), admin-only `reactivate_issuer`, `k`-of-`n` multisig governance (`approve_action` / `*_with_quorum`), and Soroban `extend_ttl`.
+- **`attestation-registry`** (`CBKITV6VY7O2PETV7ZEK5AES3EHJYG4L5IHZYZU3RCUF6WKTQ4723VIO`) — append-only ledger supporting both legacy `JobType` attestations and **schema-agnostic typed attestations** (`register_schema`, `write_schema_attestation`, `revoke_schema_attestation`), on-chain disputes (`dispute_attestation`, `resolve_dispute_with_quorum`), and `extend_ttl`.
+- **`profile-registry`** (`CARM6LLL556D2JZAD2U7EN3XS44PEN4BJBTZKXFUHXO3V4TF7ASROWCX`) — maps a worker's canonical identity to their Stellar address, supports key rotation, metadata hashes, nullifier-based Sybil uniqueness proofs, and `extend_ttl`.
 
 See [`docs/data-model.md`](docs/data-model.md) for the full storage layout and [`contracts/`](contracts/) for implementation and tests.
 
@@ -177,40 +177,48 @@ See [`docs/data-model.md`](docs/data-model.md) for the full storage layout and [
 
 ## SDK
 
-The SDK is the **primary integration surface** — most partner platforms will never touch the UI. It wraps XDR construction, signing, RPC submission, event parsing, and the backend's scoring API behind a small, typed interface.
+The SDK is the **primary integration surface** — most partner platforms will never touch the UI. It wraps XDR construction, signing, RPC submission, event parsing, direct-chain verification, and the backend's scoring API behind a small, typed interface.
 
 ```ts
 import { ReputationClient } from '@reputation-passport/sdk';
 
 const client = new ReputationClient({ network: 'testnet', issuerKey: myIssuerKey });
 
-// Write an attestation after a job completes
-await client.attest({
-  subject: workerAddress,
-  jobType: 'delivery',
-  rating: 480,       // 0–500 scale
-  weight: 1,
-  evidenceHash: hash,
+// Register a custom schema & write a typed attestation
+await client.registerSchema({
+  schemaId,
+  name: 'anchor_repay',
+  uriHash,
+  revocable: true,
+});
+await client.attestWithSchema({
+  schemaId,
+  subject: subjectAddress,
+  dataHash,
+  score: 495, // 0–500 scale
+  weight: 10,
 });
 
-// Read a worker's portable profile
-const profile = await client.getProfile(workerAddress);
-// { score: 4.6, breakdown: { delivery: 4.8, rideshare: 4.2 }, attestationCount: 132 }
+// Verify directly on-chain without trusting any backend
+const verification = await client.verifyAttestationOnChain(subjectAddress, issuerAddress, 0n);
+
+// Or read the scored profile from the verification API (v2)
+const profile = await client.getProfile(subjectAddress);
 ```
 
 Two packages:
 
-- **`sdk/ts`** — full issuer SDK (Node/server-side): signing, fee-bump sponsorship, write + read.
-- **`sdk/widget`** — read-only, browser-safe client for embeddable reputation badges. No wallet or signing required.
+- **`sdk/ts`** — full issuer SDK (Node/server-side): signing, schema registration, typed attestations, direct-chain verification, lifecycle event parsers.
+- **`sdk/widget`** — read-only, browser-safe client for embeddable reputation badges and schema queries. No wallet or signing required.
 
 ---
 
 ## Backend (indexer + scoring API)
 
-- **Indexer** — subscribes to Soroban RPC `getEvents`, mirrors `AttestationWritten` / `IssuerRegistered` events into Postgres. Never scans full contract state.
-- **Scoring engine** — computes composite reputation (weighted average, time decay, per-category breakdown) off-chain, where it can evolve without touching the contract. Every response is tagged with a scoring algorithm version so results are reproducible.
-- **Issuer API** — authenticated endpoints for registered platforms to submit attestations. Can either submit the transaction on the platform's behalf (custodial signer, sponsored fees) or return unsigned XDR for the platform to sign itself — the latter is the more trust-minimized default.
-- **Verification API** — public endpoint returning a worker's attestations, score, and a proof that the response matches on-chain state, so a consuming platform never has to blindly trust our database.
+- **Indexer** — subscribes to Soroban RPC `getEvents` across all three contracts (`attestation_written`, `attestation_revoked`, `attestation_disputed`, `issuer_registered`, `issuer_suspended`, `issuer_reactivated`, `issuer_delisted`, `stake_updated`, `schema_registered`, `schema_att_written`, `schema_att_revoked`, and `key_rotated`) and mirrors them into Postgres.
+- **Scoring engine (v2)** — computes composite reputation (weighted average, time decay, issuer trust multiplier based on status & stake, dispute exclusion, per-category `breakdown`, and per-schema `schemaBreakdown`). Every response is tagged with `algorithmVersion: "v2"`.
+- **Issuer API** — authenticated endpoints for registered platforms to submit attestations. Returns unsigned XDR by default (trust-minimized) with a custodial path available.
+- **Verification API** — public endpoints for profiles, attestations, per-attestation verification, registered schemas, and schema attestations.
 - **Fee sponsorship** — uses Stellar fee-bump transactions so workers never need to hold XLM for attestations to be written about them.
 
 ---
@@ -228,38 +236,39 @@ The frontend is a reference implementation, not the primary product surface:
 ## Getting started
 
 ### Prerequisites
-- Rust + `soroban-cli`
-- Node.js 20+, pnpm
+- Rust + `stellar-cli` (`wasm32v1-none` target)
+- Node.js 20+, npm
 - Docker (for local Postgres/Redis)
 - A funded Stellar testnet account ([Friendbot](https://friendbot.stellar.org))
 
 ### Local setup
 
 ```bash
-git clone https://github.com/<org>/reputation-passport.git
+git clone https://github.com/aristotle224/reputation-passport.git
 cd reputation-passport
 
-# 1. Build and deploy contracts to testnet
+# 1. Build, test, and deploy contracts to testnet
 cd contracts
+cargo test --workspace
 make build
 make deploy-testnet
 
 # 2. Start backend services
 cd ../backend
 docker compose up -d        # Postgres, Redis
-pnpm install
-pnpm run migrate
-pnpm run start:dev
+npm install
+npm run migrate
+npm run start:dev
 
-# 3. Run the SDK examples
+# 3. Run the SDK tests / examples
 cd ../sdk/ts
-pnpm install
-pnpm run example:attest
+npm install
+npm test
 
 # 4. Run the frontend
 cd ../../frontend/worker-dashboard
-pnpm install
-pnpm run start
+npm install
+npm start
 ```
 
 Full setup and environment variable reference: [`docs/architecture.md`](docs/architecture.md).
@@ -280,25 +289,28 @@ This project does not currently have a formal third-party security audit. **Do n
 
 ## Open design decisions
 
-These are deliberately not settled yet — flagged here so contributors know what's still architecturally open:
+These are deliberately still evolving:
 
-- **Dispute resolution** — self-correction by issuers, an arbitration multisig, or a DAO-style vote for contested attestations?
-- **Worker-level Sybil resistance** — nothing currently stops a worker from abandoning a bad-history wallet for a fresh one. Options: proof-of-personhood, KYC'd onboarding by the first issuing platform, or accepting this as an acceptable cost for privacy.
-- **Cross-platform rating semantics** — a "5-star rating" on one platform isn't the same signal as a "completion rate" on another. A shared taxonomy (see [`docs/taxonomy.md`](docs/taxonomy.md)) is required or cross-platform scores are not meaningful.
-- **Issuer trust weighting** — should a new, unverified platform's attestation carry the same weight as an established one's?
+- **Cross-platform rating semantics** — a "5-star rating" on one platform isn't the same signal as a "completion rate" on another. Schema-defined semantics help isolate signals per schema; cross-schema normalization remains open (see [`docs/taxonomy.md`](docs/taxonomy.md)).
+- **Dispute economics** — on-chain disputes and `k`-of-`n` multisig resolution are implemented, but dispute bonding/spam prevention is still open before mainnet.
+- **Issuer trust calibration** — scoring v2 weights issuers by status and locked SEP-41 stake (`1x–3x` for active, `0.25x` suspended, `0x` delisted); long-term calibration curves remain open.
 
 ---
 
 ## Roadmap
 
-- [ ] `attestation-registry` + `issuer-registry` contracts with full test coverage (testnet)
-- [ ] TypeScript SDK v0 (attest / getProfile / verify)
-- [ ] Indexer + scoring engine v0 (single scoring algorithm, versioned)
-- [ ] Verification API with on-chain proof checking
-- [ ] Worker dashboard (Angular)
-- [ ] Embeddable reputation widget
-- [ ] Dispute resolution mechanism (design + implementation)
-- [ ] Mainnet audit and deployment
+- [x] `attestation-registry` + `issuer-registry` + `profile-registry` contracts with full test coverage (testnet)
+- [x] Schema-agnostic attestation primitive (`register_schema`, `write_schema_attestation`, `revoke_schema_attestation`)
+- [x] `k`-of-`n` multisig governance approvals & Soroban `extend_ttl` lifecycle handling
+- [x] TypeScript SDK (`attest`, `registerSchema`, `attestWithSchema`, `getProfile`, `verifyAttestationOnChain`)
+- [x] Full lifecycle event indexer (including revocations, disputes, status/stake updates, schemas, `key_rotated`)
+- [x] Scoring engine v2 (trust-weighted, time-decayed, disputed-excluded, schema-aware)
+- [x] Verification API with legacy & schema endpoints
+- [x] Worker dashboard & issuer console (Angular) + embeddable `<reputation-badge>` widget
+- [x] Dispute resolution mechanism (on-chain + `k`-of-`n` quorum + API + UI)
+- [ ] Dispute bonding / spam protection
+- [ ] End-to-end Stellar-native wedge demo (e.g. SEP-10/SEP-24 anchor or SCF grant schema)
+- [ ] Third-party security audit and mainnet deployment
 
 ---
 
